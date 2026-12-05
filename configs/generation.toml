@@ -1,0 +1,41 @@
+# 阶段三独立配置模板；替换输入路径、SHA、run_id 和允许实现目录后检查。
+config_version = 2
+run_id = "replace-with-new-run"
+target_validated_tasks = 1
+[environment_ref]
+path = "/replace/environment/environment/manifest.json"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+[generation]
+model_name = "glm5.3 flash"
+endpoint = "http://127.0.0.1:8000/v1/chat/completions"
+request_model = "default"
+hermes_endpoint = "http://127.0.0.1:18765"
+max_tokens = 8192
+# max_context_tokens = 200000  # optional; enables Hermes standard Chat Completions compression
+max_total_tokens = 65536
+max_turns = 30
+max_time_seconds = 3600
+timeout_seconds = 600
+[generation.prompt_ref]
+path = "/replace/source/prompts/initial-focused-contract.json"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+[generation.sampling]
+temperature = 0.7
+top_p = 0.95
+top_k = 0
+[author_environment]
+allowed_categories = ["bug_fix", "feature_request"]
+allowed_implementation_roots = ["replace-package-root"]
+allowed_new_hidden_test_pattern = "test_taskpilot_*.py"
+cpus = 2
+memory_mib = 4096
+command_timeout_seconds = 60
+tool_timeout_seconds = 120
+[validation]
+endpoint = "http://127.0.0.1:18576"
+timeout_seconds = 600
+cpus = 2
+memory_mb = 4096
+[execution]
+# W 覆盖生成到验证终态；以下为可修改的模板示例，不是生产默认值。
+max_inflight_tasks = 1

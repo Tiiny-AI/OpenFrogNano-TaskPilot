@@ -1,0 +1,64 @@
+<draft>
+# Config.get ignores the default argument for missing keys
+
+## Summary
+Calling Config.get with an explicit default still raises KeyError when
+the key is missing. This happens with both ordinary defaults such as
+8080 and an explicit None.
+
+## Environment
+Python 3.11, sample_config 1.2.
+
+## Reproduction
+```python
+from sample_config import Config
+
+config = Config({"host": "localhost"})
+
+for default in (8080, None):
+    try:
+        print(config.get("port", default=default))
+    except KeyError as exc:
+        print(type(exc).__name__, exc)
+```
+
+Actual output:
+```text
+KeyError 'port'
+KeyError 'port'
+```
+
+## Expected behavior
+The example should print 8080 and then None.
+
+When the key exists, its stored value should still be returned even
+if a default is supplied. Calling get on a missing key without passing
+a default should continue to raise KeyError.
+
+## Root cause
+In sample_config/config.py, Config.get reads self._values[key] before
+checking whether a default was provided. The dictionary lookup raises
+before execution reaches the fallback branch.
+
+## Suggested fix
+Check whether the key exists before indexing the dictionary. Use a
+sentinel to distinguish an omitted default from an explicit None.
+
+## Test coverage
+The current tests only exercise existing keys. Add regression tests
+for missing keys with a numeric default and with None, and ensure
+that missing keys without a default still raise KeyError.
+
+## Impact
+This breaks applications that use defaults for optional configuration.
+Users unexpectedly get KeyError despite supplying a fallback, making
+configuration handling unreliable and difficult to debug.
+</draft>
+
+<rewritten_issue>
+# Config.get raises KeyError even when a default is supplied
+
+With `config = Config({"host": "localhost"})`, `config.get("port", default=8080)` raises `KeyError` instead of returning `8080`. Passing `default=None` also raises instead of returning `None`.
+
+A supplied default should be returned for a missing key, including an explicit `None`. Omitting the default should still raise `KeyError`, and existing keys should return their stored values.
+</rewritten_issue>

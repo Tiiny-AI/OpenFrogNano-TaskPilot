@@ -1,0 +1,11 @@
+diff --git a/tests/test_hidden.py b/tests/test_hidden.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_hidden.py
+@@ -0,0 +1,6 @@
++from calc import add
++
++
++def test_add():
++    assert add(2, 3) == 5
++    assert add(-2, 3) == 1

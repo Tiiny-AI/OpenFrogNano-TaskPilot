@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "environment_id": "env-001",
+  "revision": 1,
+  "repository": "fixture/toy-calculator",
+  "base_commit": "1111111111111111111111111111111111111111",
+  "image_ref": "example.invalid/taskpilot/toy@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "cwd": "/testbed",
+  "initialization": [
+    {
+      "shell": "bash",
+      "command": "export TASKPILOT_FIXTURE=1"
+    }
+  ],
+  "test_runner": {
+    "framework": "pytest",
+    "default_command": "python -m pytest --junitxml=/tmp/results.xml",
+    "result_parser": "pytest-junit-v1"
+  },
+  "existing_tests": {
+    "path": "resources/environment-tests/env-001/r1.json",
+    "sha256": "eb80125ec54dc2c18c71f01348a5aeb14f52be7a78127042e1f6f0d09c0d9e6e"
+  },
+  "provenance": {
+    "source_dataset": "fixture",
+    "source_instance_id": "fixture-add-001",
+    "preparation_run_id": "fixture-prepare"
+  }
+}

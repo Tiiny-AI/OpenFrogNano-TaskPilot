@@ -1,0 +1,35 @@
+{
+  "generation": {
+    "endpoint": "http://127.0.0.1:19980/v1",
+    "request_model": "GLM-5.3-Flash",
+    "hermes_endpoint": "http://127.0.0.1:19982",
+    "api_mode": "chat_completions",
+    "credential_env": null,
+    "reasoning": {"effort": "high", "summary": null},
+    "sampling": {"temperature": 0.7, "top_p": 0.95, "top_k": null},
+    "max_context_tokens": 200000,
+    "max_tokens": null,
+    "max_total_tokens": null,
+    "max_turns": null,
+    "max_time_seconds": 1800,
+    "timeout_seconds": 1200
+  },
+  "author_environment": {
+    "cpus": 2,
+    "memory_mib": 4096,
+    "command_timeout_seconds": 60,
+    "tool_timeout_seconds": 120
+  },
+  "docker_host": null,
+  "repeats": 1,
+  "max_concurrency": 32,
+  "image_prepare_concurrency": 32,
+  "cleanup_new_images": false,
+  "evaluation": {
+    "endpoint": "http://127.0.0.1:19983",
+    "resource_root": null,
+    "concurrency": 64,
+    "execution": {"timeout_s": 300, "cpus": 2, "memory_mb": 4096},
+    "wait_timeout_seconds": 1800
+  }
+}

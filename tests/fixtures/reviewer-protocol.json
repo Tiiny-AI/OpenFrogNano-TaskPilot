@@ -1,0 +1,5 @@
+{
+  "prompt_version": "fixture-reviewer-protocol-v1",
+  "system": "Synthetic offline review/repair protocol fixture. No model execution.",
+  "user_template": "{{QUALITY_CONTEXT_JSON}}"
+}

@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskPilot grading v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "resource_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "task_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "environment_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "environment_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "hidden_test_patch": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "f2p_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "uniqueItems": true
+    },
+    "p2p_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "commands": {
+      "type": "object",
+      "properties": {
+        "f2p": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "p2p": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "f2p",
+        "p2p"
+      ],
+      "additionalProperties": false
+    },
+    "result_parser": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "result_policy": {
+      "type": "object",
+      "properties": {
+        "skip": {
+          "type": "string",
+          "const": "reject"
+        },
+        "xfail": {
+          "type": "string",
+          "const": "reject"
+        },
+        "zero_tests": {
+          "type": "string",
+          "const": "error"
+        }
+      },
+      "required": [
+        "skip",
+        "xfail",
+        "zero_tests"
+      ],
+      "additionalProperties": false
+    },
+    "authored_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "hidden_test_files": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "resource_id",
+    "revision",
+    "task_id",
+    "task_revision",
+    "environment_id",
+    "environment_revision",
+    "hidden_test_patch",
+    "f2p_tests",
+    "p2p_tests",
+    "commands",
+    "result_parser",
+    "result_policy"
+  ],
+  "additionalProperties": false
+}

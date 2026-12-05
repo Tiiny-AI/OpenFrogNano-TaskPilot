@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openfrognano-taskpilot"
+dynamic = ["version"]
+description = "Issue-first difficulty-calibrated software-engineering task synthesis pipeline for OpenFrogNano"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{name = "Tiiny AI"}]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+planner = ["transformers>=4.45,<6"]
+feedback = ["transformers>=4.45,<6"]
+test = ["pytest>=8,<9", "jsonschema>=4.26,<5"]
+
+[project.scripts]
+taskpilot = "taskpilot.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "taskpilot.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

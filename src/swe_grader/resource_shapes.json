@@ -1,0 +1,315 @@
+{
+  "environment": {
+    "type": "object",
+    "properties": {
+      "schema_version": {
+        "type": "integer",
+        "const": 1
+      },
+      "environment_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "repository": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "base_commit": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}(?![\\s\\S])"
+      },
+      "image_ref": {
+        "type": "string",
+        "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}(?![\\s\\S])"
+      },
+      "cwd": {
+        "type": "string",
+        "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+      },
+      "initialization": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "shell": {
+              "type": "string",
+              "const": "bash"
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            }
+          },
+          "required": [
+            "shell",
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "test_runner": {
+        "type": "object",
+        "properties": {
+          "framework": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "default_command": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "result_parser": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "framework",
+          "default_command",
+          "result_parser"
+        ],
+        "additionalProperties": false
+      },
+      "existing_tests": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "provenance": {
+        "type": "object",
+        "properties": {
+          "source_dataset": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "source_instance_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+          },
+          "preparation_run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "source_dataset",
+          "source_instance_id",
+          "preparation_run_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "schema_version",
+      "environment_id",
+      "revision",
+      "repository",
+      "base_commit",
+      "image_ref",
+      "cwd",
+      "initialization",
+      "test_runner",
+      "existing_tests",
+      "provenance"
+    ],
+    "additionalProperties": false
+  },
+  "grading": {
+    "type": "object",
+    "properties": {
+      "schema_version": {
+        "type": "integer",
+        "const": 1
+      },
+      "resource_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "task_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+      },
+      "task_revision": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "environment_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+      },
+      "environment_revision": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "hidden_test_patch": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "f2p_tests": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "uniqueItems": true
+      },
+      "p2p_tests": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      },
+      "commands": {
+        "type": "object",
+        "properties": {
+          "f2p": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "p2p": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "f2p",
+          "p2p"
+        ],
+        "additionalProperties": false
+      },
+      "result_parser": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+      },
+      "result_policy": {
+        "type": "object",
+        "properties": {
+          "skip": {
+            "type": "string",
+            "const": "reject"
+          },
+          "xfail": {
+            "type": "string",
+            "const": "reject"
+          },
+          "zero_tests": {
+            "type": "string",
+            "const": "error"
+          }
+        },
+        "required": [
+          "skip",
+          "xfail",
+          "zero_tests"
+        ],
+        "additionalProperties": false
+      },
+      "authored_tests": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      },
+      "hidden_test_files": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "schema_version",
+      "resource_id",
+      "revision",
+      "task_id",
+      "task_revision",
+      "environment_id",
+      "environment_revision",
+      "hidden_test_patch",
+      "f2p_tests",
+      "p2p_tests",
+      "commands",
+      "result_parser",
+      "result_policy"
+    ],
+    "additionalProperties": false
+  },
+  "existing-tests": {
+    "type": "object",
+    "properties": {
+      "schema_version": {
+        "type": "integer",
+        "const": 1
+      },
+      "tests": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "schema_version",
+      "tests"
+    ],
+    "additionalProperties": false
+  }
+}

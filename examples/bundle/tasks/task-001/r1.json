@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "task_id": "task-001",
+  "revision": 1,
+  "parent_revision": null,
+  "environment_ref": {
+    "environment_id": "env-001",
+    "revision": 1,
+    "path": "environments/env-001/r1.json",
+    "sha256": "b428715ef0ecc19608e6ac6971c4323cef4126b9f564d329293355862246eaaa"
+  },
+  "problem_statement": "修复 add(a, b)，使其返回两个整数的算术和，并保持乘法行为不变。",
+  "gold_patch_ref": {
+    "resource_id": "gold-001",
+    "revision": 1,
+    "path": "resources/gold-001/r1/manifest.json"
+  },
+  "grading_ref": {
+    "resource_id": "grading-001",
+    "revision": 1,
+    "path": "resources/grading-001/r1/manifest.json"
+  },
+  "provenance_ref": {
+    "resource_id": "provenance-001",
+    "revision": 1,
+    "path": "resources/provenance-001/r1/manifest.json"
+  }
+}

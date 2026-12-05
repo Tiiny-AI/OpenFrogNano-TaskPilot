@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskPilot molt-validation-selection v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "evaluation_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])",
+      "maxLength": 128
+    },
+    "run_root": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+    },
+    "solver": {
+      "type": "object",
+      "properties": {
+        "checkpoint": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "maxLength": 2000
+        },
+        "identity_basis": {
+          "type": "string",
+          "enum": [
+            "operator_attested"
+          ]
+        }
+      },
+      "required": [
+        "checkpoint",
+        "revision",
+        "identity_basis"
+      ],
+      "additionalProperties": false
+    },
+    "dataset": {
+      "type": "object",
+      "properties": {
+        "dataset_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "maxLength": 2000
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "maxLength": 2000
+        },
+        "manifest_ref": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "dataset_id",
+        "revision",
+        "manifest_ref"
+      ],
+      "additionalProperties": false
+    },
+    "seeds": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "maxItems": 16
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "max_context_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "max_context_tokens",
+        "max_turns",
+        "temperature"
+      ],
+      "additionalProperties": false
+    },
+    "scoring_policy": {
+      "type": "string",
+      "enum": [
+        "verified_budget_failure_v1"
+      ]
+    },
+    "archive_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "maxItems": 32000
+    }
+  },
+  "required": [
+    "schema_version",
+    "evaluation_id",
+    "run_root",
+    "solver",
+    "dataset",
+    "seeds",
+    "budget",
+    "scoring_policy",
+    "archive_refs"
+  ],
+  "additionalProperties": false
+}

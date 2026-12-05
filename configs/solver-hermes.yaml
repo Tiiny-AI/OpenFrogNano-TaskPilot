@@ -1,0 +1,4 @@
+# 专用 TaskPilot solver Hermes 的可信服务配置，不属于 Task／Environment 协议。
+# 设置独立 HERMES_HOME；已有镜像管理状态使用其原始可信策略。
+terminal:
+  lifetime_seconds: 7200

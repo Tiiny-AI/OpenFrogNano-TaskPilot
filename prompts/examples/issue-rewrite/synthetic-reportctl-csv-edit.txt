@@ -1,0 +1,29 @@
+<draft>
+# reportctl export breaks CSV columns for company names containing commas
+
+`reportctl export clients` should produce two columns, `name` and `email`. With a client named `Acme, Inc.`, it writes:
+
+```csv
+name,email
+Acme, Inc.,sales@example.test
+```
+
+Reading this with `csv.reader` gives three fields in the data row instead of two.
+
+The exporter in `reportctl/export.py` joins the values with `",".join(row)`, so punctuation in a value becomes part of the CSV structure. The expected behavior is to replace this join with `csv.writer` and enable quoting, so names containing commas, quotes, or newlines round-trip without changing the values or the number of columns and rows.
+
+The existing `tests/test_export.py::test_clients` only uses simple names, which is why it passes. Add cases for commas, quotes, and multiline names. Other export formats should remain unchanged.
+</draft>
+
+<rewritten_issue>
+# Company names containing commas break exported CSV
+
+Exporting a client named `Acme, Inc.` with `reportctl export clients` produces:
+
+```csv
+name,email
+Acme, Inc.,sales@example.test
+```
+
+`csv.reader` reads three fields instead of the two columns in the header. Names containing commas, quotes, or newlines should survive export and parsing unchanged, without creating extra columns or rows.
+</rewritten_issue>

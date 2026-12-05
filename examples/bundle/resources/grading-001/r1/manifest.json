@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "resource_id": "grading-001",
+  "revision": 1,
+  "task_id": "task-001",
+  "task_revision": 1,
+  "environment_id": "env-001",
+  "environment_revision": 1,
+  "hidden_test_patch": {
+    "path": "resources/grading-001/r1/hidden-tests.patch",
+    "sha256": "bba694f524c0a89979bdf2d988a603f58ec6736e80977c79e82504e96bb1c8de"
+  },
+  "f2p_tests": [
+    "tests/test_hidden.py::test_add"
+  ],
+  "p2p_tests": [
+    "tests/test_calc.py::test_multiply"
+  ],
+  "commands": {
+    "f2p": "python -m pytest tests/test_hidden.py::test_add --junitxml=/tmp/f2p.xml",
+    "p2p": "python -m pytest tests/test_calc.py::test_multiply --junitxml=/tmp/p2p.xml"
+  },
+  "result_parser": "pytest-junit-v1",
+  "result_policy": {
+    "skip": "reject",
+    "xfail": "reject",
+    "zero_tests": "error"
+  }
+}

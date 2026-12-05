@@ -1,0 +1,508 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskPilot generation-config v1",
+  "type": "object",
+  "properties": {
+    "config_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "environment_ref": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "generation": {
+      "type": "object",
+      "properties": {
+        "model_name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "deployment_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "request_model": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "hermes_endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "api_mode": {
+          "type": "string",
+          "enum": [
+            "chat_completions",
+            "responses"
+          ]
+        },
+        "credential_env": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"
+        },
+        "reasoning": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "effort": {
+              "type": "string",
+              "enum": [
+                "none",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "auto",
+                "concise",
+                "detailed",
+                null
+              ]
+            }
+          },
+          "required": [
+            "effort"
+          ],
+          "additionalProperties": false
+        },
+        "prompt_ref": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "sampling": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "temperature": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 2
+            },
+            "top_p": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "top_k": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "max_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "max_context_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "seed_bank": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            }
+          },
+          "required": [
+            "path",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "max_total_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "max_turns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "max_time_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "thinking": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "proposer_context": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "json"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "sha256",
+                "format"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "markdown"
+                  ]
+                },
+                "solver": {
+                  "type": "object",
+                  "properties": {
+                    "checkpoint": {
+                      "type": "string",
+                      "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "maxLength": 2000
+                    },
+                    "identity_basis": {
+                      "type": "string",
+                      "enum": [
+                        "operator_attested"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "checkpoint",
+                    "revision",
+                    "identity_basis"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "path",
+                "sha256",
+                "format",
+                "solver"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "model_name",
+        "deployment_version",
+        "endpoint",
+        "request_model",
+        "hermes_endpoint",
+        "prompt_ref",
+        "max_tokens",
+        "max_total_tokens",
+        "max_turns",
+        "max_time_seconds",
+        "timeout_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "author_environment": {
+      "type": "object",
+      "properties": {
+        "allowed_categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "bug_fix",
+              "feature_request"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "allowed_implementation_roots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "allowed_new_hidden_test_pattern": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "command_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tool_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_artifact_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "deprecated": true
+        },
+        "max_total_artifact_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "deprecated": true
+        },
+        "task_kinds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "bug_fix",
+                  "feature_request",
+                  "refactor",
+                  "dependency_migration",
+                  "performance_optimization"
+                ]
+              },
+              "weight": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "instruction": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "kind",
+              "weight",
+              "instruction"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "allowed_categories",
+        "allowed_implementation_roots",
+        "allowed_new_hidden_test_pattern",
+        "cpus",
+        "memory_mib",
+        "command_timeout_seconds",
+        "tool_timeout_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "endpoint",
+        "timeout_seconds",
+        "cpus",
+        "memory_mb"
+      ],
+      "additionalProperties": false
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "max_inflight_tasks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_teacher_episodes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "max_inflight_tasks"
+      ],
+      "additionalProperties": false
+    },
+    "target_validated_tasks": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "config_version",
+    "run_id",
+    "generation",
+    "author_environment",
+    "validation",
+    "execution",
+    "target_validated_tasks"
+  ],
+  "additionalProperties": false
+}

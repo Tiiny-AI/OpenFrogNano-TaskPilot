@@ -1,0 +1,69 @@
+"""Generation-only configuration, independent of checkpoint and publication."""
+
+import hashlib
+import json
+from pathlib import Path
+import tomllib
+
+from taskpilot.contracts import ContractError, validate_document
+from taskpilot.contracts.bundle import read_json_file
+
+
+def generation_from_run(config):
+    """Project the full pipeline's single maintained configuration for author APIs.
+
+    A full round samples its environment pool; it has no dummy first environment.
+    Standalone generate-tasks still accepts its own fixed-environment config.
+    """
+    from copy import deepcopy
+    teacher = deepcopy(config['generation'])
+    if config.get('data_pipeline', {}).get('mode') == 'issue_first':
+        teacher['prompt_ref'] = config['data_pipeline']['prompts']['issue']
+    else:
+        teacher['prompt_ref'] = teacher.pop('prompts')['initial']
+    teacher['hermes_endpoint'] = config['execution']['generator_endpoint']
+    author = dict(deepcopy(config['author_environment']), allowed_implementation_roots=['*'])
+    return dict(config_version=2, run_id=config['run_id'], generation=teacher,
+        author_environment=author,
+        validation=dict(endpoint=config['execution']['grading_endpoint'],
+            timeout_seconds=config['validation']['timeout_seconds'],
+            cpus=author['cpus'], memory_mb=author['memory_mib']),
+        execution={key: value for key, value in config['execution'].items()
+                   if key in {'max_inflight_tasks', 'max_teacher_episodes'}},
+        target_validated_tasks=config['admission']['target_task_count'])
+
+
+def load_config(path):
+    path = Path(path).resolve(strict=True)
+    if path.suffix == ".json":
+        config = read_json_file(path)[0]
+    else:
+        with path.open("rb") as stream:
+            config = tomllib.load(stream)
+    if isinstance(config, dict) and isinstance(config.get("generation"), dict):
+        from taskpilot.model_config import normalize
+        config['generation'] = normalize(config['generation'])
+        for field in ('max_total_tokens', 'max_turns'):
+            config['generation'].setdefault(field, None)
+    validate_document("generation-config", config)
+    from taskpilot.generation.guidance import load as load_guidance
+    load_guidance(config['generation'])
+    refs = [config['generation']['prompt_ref']]
+    if 'environment_ref' in config:
+        refs.append(config['environment_ref'])
+    for ref in refs:
+        if hashlib.sha256(Path(ref["path"]).read_bytes()).hexdigest() != ref["sha256"]:
+            raise ContractError("生成输入摘要不匹配")
+    environment = inventory = None
+    if 'environment_ref' in config:
+        environment = read_json_file(Path(config['environment_ref']['path']))[0]
+        validate_document('environment', environment)
+        inventory_path = Path(config['environment_ref']['path']).parent.parent / environment['existing_tests']['path']
+        if hashlib.sha256(inventory_path.read_bytes()).hexdigest() != environment['existing_tests']['sha256']:
+            raise ContractError('P2P 库存摘要不匹配')
+        inventory = read_json_file(inventory_path)[0]
+        validate_document('existing-tests', inventory)
+    prompt = read_json_file(Path(config["generation"]["prompt_ref"]["path"]))[0]
+    if set(prompt) != {"prompt_version", "system", "user_template"} or any(not isinstance(v, str) or not v.strip() for v in prompt.values()):
+        raise ContractError("初始 prompt 包格式错误")
+    return config, environment, inventory, prompt

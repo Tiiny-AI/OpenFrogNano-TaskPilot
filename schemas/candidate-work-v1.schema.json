@@ -1,0 +1,394 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskPilot candidate-work v1",
+  "type": "object",
+  "properties": {
+    "draft_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "problem_statement_file": {
+      "type": "string",
+      "const": "problem_statement.md"
+    },
+    "implementation_files": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "hidden_test_files": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)[^\\x00-\\x1f\\x7f]+(?<!/)(?![\\s\\S])"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "f2p_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "p2p_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Legacy author declaration; overridden by the caller's fixed P2P inventory."
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "bug_fix",
+        "feature_request",
+        "refactor",
+        "dependency_migration",
+        "performance_optimization"
+      ]
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "requirements_coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "requirement": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "requirement",
+          "tests"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "authored_tests": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "design_evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "public": {
+              "type": "object",
+              "properties": {
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "reproduction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "expected_behavior": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "contract_sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "observations",
+                "reproduction",
+                "expected_behavior",
+                "contract_sources"
+              ],
+              "additionalProperties": false
+            },
+            "private": {
+              "type": "object",
+              "properties": {
+                "root_cause": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "repair_mechanism": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "learning_targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "localization",
+                      "semantic_diagnosis",
+                      "integration",
+                      "regression"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "root_cause",
+                "repair_mechanism",
+                "learning_targets"
+              ],
+              "additionalProperties": false
+            },
+            "refinement": {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "ambiguity",
+                    "unfair_contract",
+                    "localization",
+                    "semantic_diagnosis",
+                    "integration",
+                    "regression",
+                    "budget_uncertain"
+                  ]
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "adjustment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "cause",
+                "evidence",
+                "adjustment"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "public",
+            "private"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 2
+            },
+            "public": {
+              "type": "object",
+              "properties": {
+                "observations": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "reproduction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "expected_behavior": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "contract_sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "observations",
+                "reproduction",
+                "expected_behavior",
+                "contract_sources"
+              ],
+              "additionalProperties": false
+            },
+            "private": {
+              "type": "object",
+              "properties": {
+                "root_cause": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "repair_mechanism": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                },
+                "proposed_skills": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "localization",
+                      "semantic_diagnosis",
+                      "integration",
+                      "regression"
+                    ]
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "maxItems": 4
+                }
+              },
+              "required": [
+                "root_cause",
+                "repair_mechanism",
+                "proposed_skills"
+              ],
+              "additionalProperties": false
+            },
+            "refinement": {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "ambiguity",
+                    "unfair_contract",
+                    "localization",
+                    "semantic_diagnosis",
+                    "integration",
+                    "regression",
+                    "budget_uncertain"
+                  ]
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "adjustment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "cause",
+                "evidence",
+                "adjustment"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "public",
+            "private"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "draft_version",
+    "problem_statement_file",
+    "implementation_files",
+    "hidden_test_files",
+    "category",
+    "rationale",
+    "requirements_coverage"
+  ],
+  "additionalProperties": false
+}

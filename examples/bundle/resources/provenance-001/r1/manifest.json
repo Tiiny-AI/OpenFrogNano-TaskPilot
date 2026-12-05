@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "resource_id": "provenance-001",
+  "revision": 1,
+  "task_id": "task-001",
+  "task_revision": 1,
+  "creation_kind": "manual",
+  "source": {
+    "dataset": "fixture",
+    "instance_id": "fixture-add-001"
+  },
+  "run_id": "fixture-contracts",
+  "parent_revision": null,
+  "generator": null,
+  "prompt_ref": null,
+  "records": []
+}

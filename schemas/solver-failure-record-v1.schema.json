@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskPilot solver-failure-record v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "attempt_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "task_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "grading_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"
+    },
+    "grading_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "patch_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "code": {
+      "type": "string",
+      "enum": [
+        "solver_patch_collection",
+        "solver_patch_prepare",
+        "solver_test_timeout",
+        "solver_test_killed",
+        "solver_test_crashed"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "attribution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "unpatched_collection_succeeded"
+              ]
+            },
+            "exception": {
+              "type": "string",
+              "enum": [
+                "SyntaxError",
+                "IndentationError",
+                "TabError",
+                "NameError",
+                "AttributeError",
+                "ImportError",
+                "ModuleNotFoundError",
+                "TypeError",
+                "CollectionError"
+              ]
+            },
+            "test_group": {
+              "type": "string",
+              "enum": [
+                "f2p",
+                "p2p"
+              ]
+            },
+            "patched_exit_code": {
+              "type": "integer",
+              "enum": [
+                2,
+                3,
+                4,
+                5
+              ]
+            },
+            "unpatched_exit_code": {
+              "type": "integer",
+              "const": 0
+            },
+            "patched_log_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "unpatched_log_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "method",
+            "exception",
+            "test_group",
+            "patched_exit_code",
+            "unpatched_exit_code",
+            "patched_log_ref",
+            "unpatched_log_ref"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "validated_task_test_timeout",
+                "validated_task_test_killed",
+                "validated_task_test_crashed"
+              ]
+            },
+            "test_group": {
+              "type": "string",
+              "enum": [
+                "f2p",
+                "p2p"
+              ]
+            },
+            "validation_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "report_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "test_log_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "method",
+            "test_group",
+            "validation_ref",
+            "report_ref",
+            "test_log_ref"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "enum": [
+                "validated_task_prepare_failed"
+              ]
+            },
+            "exception": {
+              "type": "string",
+              "enum": [
+                "SyntaxError",
+                "IndentationError",
+                "TabError"
+              ]
+            },
+            "validation_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "report_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "prepare_log_ref": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "method",
+            "exception",
+            "validation_ref",
+            "report_ref",
+            "prepare_log_ref"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "logs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)(?!.*\\\\)/(?:[^\\x00-\\x1f\\x7f/]+(?:/[^\\x00-\\x1f\\x7f/]+)*)?(?![\\s\\S])"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "request_id",
+    "attempt_id",
+    "task_id",
+    "task_revision",
+    "grading_id",
+    "grading_revision",
+    "patch_sha256",
+    "code",
+    "message",
+    "attribution",
+    "logs"
+  ],
+  "additionalProperties": false
+}

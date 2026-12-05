@@ -1,0 +1,8 @@
+Filter nested params with params_filters
+A customer mentioned that the following params are not being filtered:
+
+> My flask app receives some sensitive information in request's form data: 
+> 
+> {"thing": {"password": "xxx"}} 
+
+@demsullivan could we support this?

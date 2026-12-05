@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "resource_id": "gold-001",
+  "revision": 1,
+  "environment_id": "env-001",
+  "environment_revision": 1,
+  "patch": {
+    "path": "resources/gold-001/r1/implementation.patch",
+    "sha256": "137153ea5f7b518418acdac9bef12ae4ca3213cf5668580a1c0e980b42c1c95c"
+  }
+}
