@@ -160,7 +160,7 @@ def test_repository_diversity_is_preferred(tmp_path):
 def test_budget_counts_exact_serialization_and_never_truncates(tmp_path):
     # A deterministic byte-token codec exercises the exact serialization boundary.
     p = pool(tmp_path, count_tokens=lambda text: len(text.encode()), token_budget=2400)
-    short = '中文\nA complete public requirement.\n'
+    short = 'Unicode café\nA complete public requirement.\n'
     add(p, 0, statement='x' * 2500)
     add(p, 1, statement=short)
     add(p, 2, 'too_easy', statement=short)
@@ -170,6 +170,26 @@ def test_budget_counts_exact_serialization_and_never_truncates(tmp_path):
     assert all(case['problem_statement'] == short for case in result['cases'])
     assert 'task-0-r1' not in ids(result)
     assert 'token_budget_exclusion' in (p.root/'events.jsonl').read_text()
+
+
+def test_default_budget_counts_mounted_utf8_bytes(tmp_path, monkeypatch):
+    config = configuration()
+    del config['solver_feedback']['tokenizer_path']
+    monkeypatch.setattr(sf, 'teacher_counter', lambda *_: pytest.fail('byte mode loaded a tokenizer'))
+    first = sf.create(config, tmp_path/'first')
+    add(first, 0, statement='Date format🙂' * 20)
+    snapshot = first.snapshot()
+    size = len(encoded(snapshot))
+    assert size > len(encoded(snapshot).decode('utf-8'))
+    event = next(json.loads(line) for line in (first.root/'events.jsonl').read_text().splitlines()
+                 if json.loads(line)['event'] == 'published')
+    assert event['bytes'] == size and 'tokens' not in event
+
+    for limit in (size, size - 1):
+        config['solver_feedback']['token_budget'] = limit
+        other = sf.create(config, tmp_path/str(limit))
+        add(other, 0, statement='Date format🙂' * 20)
+        assert (other.snapshot() is not None) == (limit == size)
 
 
 def test_oversize_replacement_keeps_previous_snapshot(tmp_path):
@@ -222,9 +242,20 @@ def test_cli_is_offline_and_refine_remains_disabled(example, tmp_path, monkeypat
     monkeypatch.setattr(sf, 'teacher_counter', forbidden)
     args = cli_args(example, tmp_path/'run')
     config = runner.build_config(runner.parser().parse_args(args))[1]
-    assert not config['refinement']['enabled'] and 'solver_feedback' not in config
-    enabled = runner.build_config(runner.parser().parse_args(args + ['--solver_feedback.enabled',
-        '--solver_feedback.tokenizer_path', '/not-loaded-during-config']))[1]
+    assert not config['refinement']['enabled'] and config['solver_feedback']['enabled']
+    assert 'tokenizer_path' not in config['solver_feedback']
+    disabled = runner.build_config(runner.parser().parse_args(args + ['--no-solver_feedback.enabled']))[1]
+    assert disabled['solver_feedback'] == {'enabled': False}
+    assert sf.create(disabled, tmp_path/'disabled') is None
+    from taskpilot.config import load_run_config
+    draft = example/'run.toml'
+    assert load_run_config(draft).data['solver_feedback'] == {'enabled': True}
+    assert load_run_config(draft, overrides=['solver_feedback.enabled=false']).data['solver_feedback'] == {'enabled': False}
+    legacy = deepcopy(config)
+    del legacy['solver_feedback']
+    validate_document('run-config', legacy)
+    assert sf.create(legacy, tmp_path/'legacy') is None
+    enabled = runner.build_config(runner.parser().parse_args(args + ['--solver_feedback.tokenizer_path', '/not-loaded-during-config']))[1]
     validate_document('run-config', enabled)
     validate_run_semantics(enabled)
     assert enabled['solver_feedback']['pool_per_band'] == 50
@@ -235,12 +266,11 @@ def test_cli_is_offline_and_refine_remains_disabled(example, tmp_path, monkeypat
     assert schema.is_valid(enabled)
     missing_tokenizer = deepcopy(enabled)
     missing_tokenizer['solver_feedback'].pop('tokenizer_path')
-    assert not schema.is_valid(missing_tokenizer)
+    assert schema.is_valid(missing_tokenizer)
+    validate_run_semantics(missing_tokenizer)
     enabled['solver_feedback']['display_per_band'] = 51
     with pytest.raises(ContractError, match='display_per_band'):
         validate_run_semantics(enabled)
-    with pytest.raises(ValueError, match='tokenizer_path'):
-        runner.build_config(runner.parser().parse_args(args + ['--solver_feedback.enabled']))
 
 
 @pytest.mark.parametrize('successes,expected', [(0, 'too_hard'), (4, 'target'), (8, 'too_easy')])
@@ -439,7 +469,7 @@ def test_local_teacher_tokenizer_counts_serialized_feedback(tmp_path):
     tokenizer.save_pretrained(path)
     count = sf.teacher_counter(str(path))
     p = pool(tmp_path, count_tokens=count)
-    add(p, 0, statement='Public task 中文，complete requirement.\n')
+    add(p, 0, statement='Public task café, complete requirement.\n')
     document = p.snapshot()
     text = encoded(document).decode()
     assert count(text) == len(tokenizer.encode(text, add_special_tokens=False))

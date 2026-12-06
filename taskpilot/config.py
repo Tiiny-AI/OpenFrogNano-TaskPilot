@@ -21,7 +21,7 @@ def teacher_episode_limit(execution: dict) -> int:
     window = execution['max_inflight_tasks']
     limit = execution.get('max_teacher_episodes', max(1, window // 2))
     if type(limit) is not int or not 1 <= limit <= window:
-        raise ContractError('execution.max_teacher_episodes 必须为 1 到 W 之间的整数')
+        raise ContractError('execution.max_teacher_episodes must be an integer between 1 and W')
     return limit
 
 
@@ -99,53 +99,51 @@ def validate_run_semantics(data: dict) -> None:
     validate_execution_mode(data)
     feedback = data.get('solver_feedback', {})
     if feedback.get('enabled'):
-        if not feedback.get('tokenizer_path'):
-            raise ContractError('solver_feedback 必须指定教师的本地 tokenizer_path')
         if feedback.get('display_per_band', 3) > feedback.get('pool_per_band', 50):
-            raise ContractError('solver_feedback.display_per_band 不能超过 pool_per_band')
+            raise ContractError('solver_feedback.display_per_band cannot exceed pool_per_band')
     from taskpilot.generation.issue_rewrite import settings as rewrite_settings
     rewrite_settings(data['generation'], {})
     if refinement_enabled(data) and 'prompt' not in data['refinement']:
         raise ContractError('Enabled refinement requires a frozen editor prompt')
     quality = data.get('quality', {})
     if not quality.get('enabled'):
-        raise ContractError('data_pipeline 必须启用 quality.enabled')
+        raise ContractError('data_pipeline requires quality.enabled')
     if (quality and quality.get('post_review_enabled', False)
             and 'post_review' not in quality['prompts']):
-        raise ContractError('启用 post-review 时必须提供 quality.prompts.post_review')
+        raise ContractError('Post-review requires quality.prompts.post_review')
     if (refinement_enabled(data) and quality.get('enabled') and quality.get('refinement_check_enabled', False)
             and 'refinement_check' not in quality['prompts']):
-        raise ContractError('启用 refinement-check 时必须提供 quality.prompts.refinement_check')
+        raise ContractError('Refinement checking requires quality.prompts.refinement_check')
     if data.get('quality', {}).get('reviewer') is not None:
         validate(data['quality']['reviewer'])
     teacher_episode_limit(data['execution'])
     calibration, admission = data["calibration"], data["admission"]
     n = calibration["N"]
     if len(calibration["seeds"]) != n:
-        raise ContractError("calibration.seeds 必须提供恰好 N 个不同种子")
+        raise ContractError("calibration.seeds must contain exactly N distinct seeds")
     from taskpilot.lifecycle import admission_target, admission_success_counts, admission_minimum, calibration_metric
     calibration_metric(admission)
     expected = admission_target(admission["iteration"], admission.get("success_counts"))
     if expected == "exact_half" and n % 2:
-        raise ContractError("前四轮 exact_half 要求偶数 N")
+        raise ContractError("exact_half requires an even N for the first four iterations")
     admission_success_counts(n, expected)
     admission_minimum(n, expected, admission.get('min_final_successes'))
     if calibration["sampling"]["temperature"] <= 0:
-        raise ContractError("校准必须使用随机采样，temperature 应大于 0")
+        raise ContractError("Calibration requires random sampling with a positive temperature")
     budget = calibration["budget"]
     if budget["max_tokens_per_turn"] > budget["max_context_tokens"]:
-        raise ContractError("单轮生成 token 上限不能大于上下文上限")
+        raise ContractError("Per-turn token limit cannot exceed the context limit")
     for name in ("generator_endpoint", "hermes_endpoint", "solver_endpoint", "grading_endpoint"):
         value = data["execution"][name]
         if any(char.isspace() or ord(char) < 32 for char in value):
-            raise ContractError(f"execution.{name} 地址不能含空白／控制字符")
+            raise ContractError(f"execution.{name} URL contains whitespace or control characters")
         try:
             endpoint = urlsplit(value)
             endpoint.port
         except ValueError as exc:
-            raise ContractError(f"execution.{name} 地址无效") from exc
+            raise ContractError(f"Invalid execution.{name} URL") from exc
         if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment:
-            raise ContractError(f"execution.{name} 必须为不含凭据／查询参数的 HTTP(S) 地址")
+            raise ContractError(f"execution.{name} must be an HTTP(S) URL without credentials or query parameters")
 
 
 @dataclass(frozen=True)
@@ -159,7 +157,7 @@ class RunConfig:
 
     def encoded(self) -> bytes:
         if not self.ready:
-            raise ConfigError("不能冻结未就绪的运行配置")
+            raise ConfigError("Cannot freeze an incomplete run configuration")
         from taskpilot.contracts.shapes import validate_document
         validate_document("run-config", self.data)
         return (json.dumps(self.data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
@@ -175,10 +173,10 @@ def _draft(data, spec, location, pending):
         _shape(data, spec, location)
         return
     if type(data) is not dict:
-        raise ContractError(f"{location} 必须为 TOML 表")
+        raise ContractError(f"{location} must be a TOML table")
     unknown = data.keys() - spec["properties"].keys()
     if unknown:
-        raise ContractError(f"{location} 包含未知字段：{', '.join(sorted(unknown))}")
+        raise ContractError(f"{location} contains unknown fields: {', '.join(sorted(unknown))}")
     for key, child in spec["properties"].items():
         name = f"{location}.{key}" if location else key
         if key not in data:
@@ -203,25 +201,25 @@ def apply_overrides(data: dict, overrides: list[str]) -> dict:
     for override in overrides:
         field, sep, value = override.partition("=")
         if not sep:
-            raise ConfigError("--set 格式应为 dotted.field=JSON")
+            raise ConfigError("--set expects dotted.field=JSON")
         parts = field.split(".")
         spec, target = SHAPES["run-config"], result
         for index, part in enumerate(parts):
             if (spec["type"] != "object" and "object" not in spec["type"]) or part not in spec["properties"]:
-                raise ConfigError(f"--set 包含未知字段：{field}")
+                raise ConfigError(f"Unknown field in --set: {field}")
             spec = spec["properties"][part]
             if index == len(parts) - 1:
                 try:
                     from taskpilot.contracts.bundle import parse_json
                     target[part] = parse_json(value)
                 except ValueError as exc:
-                    raise ConfigError(f"--set {field} 需要有效 JSON 值") from exc
+                    raise ConfigError(f"--set {field} requires a valid JSON value") from exc
             else:
                 if target.get(part) is None:
                     target[part] = {}
                 target = target.setdefault(part, {})
                 if type(target) is not dict:
-                    raise ConfigError(f"--set {field} 的父字段不是表")
+                    raise ConfigError(f"Parent of --set {field} is not a table")
     return result
 
 
@@ -231,8 +229,11 @@ def load_run_config(path: Path, *, ready=False, overrides: list[str] | None = No
         with path.open("rb") as stream:
             data = tomllib.load(stream)
         if type(data.get("config_version")) is not int or data["config_version"] != 2:
-            raise ConfigError("run 配置要求整数 config_version=2；历史 v1 请使用原 run 的冻结源码")
+            raise ConfigError("Run configuration requires integer config_version=2. Use the original frozen source for v1 runs")
         data = apply_overrides(data, overrides or [])
+        feedback = data.setdefault('solver_feedback', {})
+        if isinstance(feedback, dict):
+            feedback.setdefault('enabled', True)
         if isinstance(data.get('generation'), dict):
             from taskpilot.model_config import normalize
             data['generation'] = normalize(data['generation'])
@@ -242,7 +243,7 @@ def load_run_config(path: Path, *, ready=False, overrides: list[str] | None = No
         if not pending:
             validate_document("run-config", data)
         if ready and pending:
-            raise ConfigError("运行配置尚未就绪，待定字段：" + ", ".join(pending))
+            raise ConfigError("Run configuration is incomplete. Missing fields:" + ", ".join(pending))
         result = RunConfig(data, tuple(pending))
         if ready and check_inputs:
             check_run_inputs(result.data)
@@ -250,7 +251,7 @@ def load_run_config(path: Path, *, ready=False, overrides: list[str] | None = No
     except (OSError, ValueError) as exc:
         if isinstance(exc, ConfigError):
             raise
-        raise ConfigError(f"无法检查运行配置 {path}：{exc}") from exc
+        raise ConfigError(f"Cannot check run configuration {path}: {exc}") from exc
 
 
 def load_data_pipeline_prompts(data_pipeline: dict) -> dict:
@@ -275,13 +276,12 @@ def _load_pipeline_prompt(role: str, ref: dict) -> dict:
     path = _artifact(path.parent.resolve(), {'path': path.name, 'sha256': ref['sha256']})
     prompt, digest = read_json_file(path)
     if digest != ref['sha256']:
-        raise ConfigError(f'data_pipeline {role} prompt SHA-256 不匹配')
+        raise ConfigError(f'SHA-256 mismatch for the data_pipeline {role} prompt')
     template = '{{PROBLEM_STATEMENT}}' if role == 'rewrite' else '{{PIPELINE_CONTEXT_JSON}}'
     if (not isinstance(prompt, dict) or set(prompt) != {'prompt_version', 'system', 'user_template'}
             or any(not isinstance(value, str) or not value.strip() for value in prompt.values())
             or prompt['user_template'] != template or '{{' in prompt['system']):
-        raise ConfigError(f'data_pipeline {role} prompt 需要 prompt_version、无占位符的 system '
-                          f'和仅含 {template} 的 user_template')
+        raise ConfigError(f'data_pipeline {role} prompt requires prompt_version, a system string without placeholders and a user_template containing only {template}')
     return prompt
 
 
@@ -311,7 +311,7 @@ def check_run_inputs(data: dict, *, check_environment_contents=False) -> None:
         path = _artifact(path.parent.resolve(), {'path': path.name, 'sha256': ref['sha256']})
         _, digest = read_json_file(path)
         if digest != ref['sha256']:
-            raise ConfigError('external_solver manifest SHA-256 不匹配')
+            raise ConfigError('SHA-256 mismatch for external_solver manifest')
     from taskpilot.generation.guidance import load as load_guidance
     load_guidance(data['generation'], checkpoint=data['inputs']['checkpoint'])
     seed_ref = data['generation'].get('seed_bank')
@@ -335,7 +335,7 @@ def check_run_inputs(data: dict, *, check_environment_contents=False) -> None:
             if (not isinstance(prompt, dict) or set(prompt) != {'prompt_version', 'system', 'user_template'}
                     or any(not isinstance(value, str) or not value.strip() for value in prompt.values())
                     or prompt['user_template'] != '{{QUALITY_CONTEXT_JSON}}'):
-                raise ConfigError('quality prompt 需要 prompt_version、system 和仅含 {{QUALITY_CONTEXT_JSON}} 的 user_template')
+                raise ConfigError('Quality prompt requires prompt_version, system and a user_template containing only {{QUALITY_CONTEXT_JSON}}')
     if 'data_pipeline' in data:
         load_data_pipeline_prompts(data['data_pipeline'])
         load_refinement_prompt(data)
@@ -348,5 +348,5 @@ def freeze_run_config(config: RunConfig, destination: Path) -> str:
         with destination.open("xb") as stream:
             stream.write(encoded)
     except OSError as exc:
-        raise ConfigError(f"无法写入固定配置 {destination}：{exc}") from exc
+        raise ConfigError(f"Cannot write frozen configuration {destination}: {exc}") from exc
     return config.sha256

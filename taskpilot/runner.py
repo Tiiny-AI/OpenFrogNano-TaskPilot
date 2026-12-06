@@ -22,14 +22,14 @@ from taskpilot.model_config import normalize
 def positive(value):
     number = int(value)
     if number <= 0:
-        raise argparse.ArgumentTypeError('必须大于 0')
+        raise argparse.ArgumentTypeError('Must be greater than zero')
     return number
 
 
 def nonnegative(value):
     number = int(value)
     if number < 0:
-        raise argparse.ArgumentTypeError('不能小于 0')
+        raise argparse.ArgumentTypeError('Must be nonnegative')
     return number
 
 
@@ -39,123 +39,124 @@ def artifact(path):
 
 
 def parser():
-    p = argparse.ArgumentParser(description='TaskPilot 完整管线；参数决定一次新运行，不自动制作源码或环境快照。')
+    p = argparse.ArgumentParser(description='Run a new TaskPilot round with the supplied settings. Source and environment snapshots are prepared separately.')
     def group(title, fields):
         g = p.add_argument_group(title)
         for name, kwargs in fields:
             g.add_argument('--' + name, dest=name, **kwargs)
-    group('路径与日志', [
+    group('Paths and logging', [
         ('run.source_snapshot', dict(type=Path, help='Optional published source snapshot to bind to this run')),
-        ('run.dir', dict(type=Path, required=True, help='已创建的新 run 目录')),
+        ('run.dir', dict(type=Path, required=True, help='New run directory created for this round')),
         ('run.log_level', dict(choices=['DEBUG','INFO','WARNING','ERROR'], default='INFO')),
-        ('inputs.checkpoint', dict(type=Path, required=True, help='固定 HF 模型目录')),
-        ('inputs.environment_index', dict(type=Path, required=True, help='已发布环境索引，不自动建池')),
+        ('inputs.checkpoint', dict(type=Path, required=True, help='Pinned Hugging Face model directory')),
+        ('inputs.environment_index', dict(type=Path, required=True, help='Published environment index from a previously prepared pool')),
     ])
-    group('调度与录取', [
-        ('pipeline.target_tasks', dict(type=positive, default=300, help='T：目标录取题数')),
-        ('pipeline.max_inflight_tasks', dict(type=positive, default=300, help='W：端到端在途任务链上限')),
-        ('pipeline.max_teacher_episodes', dict(type=positive, help='G：initial/refinement 共享的 episode 并发；默认 max(1, W//2)，不超过 W')),
-        ('pipeline.selection_seed', dict(type=nonnegative, help='不填时随机产生并归档')),
-        ('calibration.n_samples', dict(type=positive, default=8, help='N：每轮校准样本数')),
+    group('Scheduling and admission', [
+        ('pipeline.target_tasks', dict(type=positive, default=300, help='T: target number of admitted tasks')),
+        ('pipeline.max_inflight_tasks', dict(type=positive, default=300, help='Maximum number of concurrent end-to-end chains (W)')),
+        ('pipeline.max_teacher_episodes', dict(type=positive, help='Shared episode limit G for initial generation and refinement. Defaults to max(1, W//2), up to W')),
+        ('pipeline.selection_seed', dict(type=nonnegative, help='Generate and archive a random seed when omitted')),
+        ('calibration.n_samples', dict(type=positive, default=8, help='Number of attempts per calibration (N)')),
         ('calibration.seed_start', dict(type=nonnegative, default=42)),
         ('admission.iteration', dict(type=int, choices=range(1,6), default=1)),
         ('admission.success_metric', dict(choices=['non_truncated', 'graded_patch'], default=None,
-            help='N=8 默认 graded_patch（截断过测计入）；non_truncated 仅计正常 final 过测')),
+            help='N=8 defaults to graded_patch, including passing truncated attempts. Use non_truncated to count only normally completed passes')),
         ('admission.success_counts', dict(type=positive, nargs='+', default=None,
-            help='按 success_metric 计分后的录取分数；N=8 默认 2 3 4 5，显式 graded_patch 历史模式沿用 iteration')),
-        ('admission.min_final_successes', dict(type=nonnegative, default=None, help='至少多少条独立评分通过且正常 final 结束；省略不设此下限')),
+            help='Eligible success counts under success_metric. N=8 defaults to 2, 3, 4 and 5. Legacy explicit graded_patch settings derive the target from iteration')),
+        ('admission.min_final_successes', dict(type=nonnegative, default=None, help='Minimum number of independently graded passes with a normal final response. Omit for no minimum')),
         ('admission.require_final_majority', dict(action=argparse.BooleanOptionalAction, default=None,
-            help='要求正常结束过测占补丁过测的严格多数；默认 N=8 且未指定计分口径时开启')),
+            help='Require a strict majority of passing patches to finish normally. Enabled by default for N=8 when no scoring metric is given')),
         ('refinement.enabled', dict(action=argparse.BooleanOptionalAction, default=False,
-            help='可选难度调整模块，默认关闭；显式开启后使用独立 R3')),
-        ('refinement.max_revisions', dict(type=positive, default=3, help='C：包含 r1；refinement 关闭时有效值为1')),
+            help='Enable difficulty refinement using the separate R3 editor. Disabled by default')),
+        ('refinement.max_revisions', dict(type=positive, default=3, help='Maximum revisions including r1 (C). The effective limit is 1 when refinement is disabled')),
         ('refinement.prompt', dict(type=Path, default=None,
-            help='独立难度调整 prompt；启用时默认 issue-first-refine.json（R3）')),
+            help='Difficulty editor prompt, defaulting to issue-first-refine.json (R3) when refinement is enabled')),
     ])
-    group('出题校准反馈', [
-        ('solver_feedback.enabled', dict(action=argparse.BooleanOptionalAction, default=False,
-            help='为初次出题提供本轮 solver 校准示例；不启用 refine')),
+    group('Solver calibration feedback for issue authors', [
+        ('solver_feedback.enabled', dict(action=argparse.BooleanOptionalAction, default=True,
+            help='Provide calibrated examples from the current round to initial issue authors by default, independently of refinement')),
         ('solver_feedback.tokenizer_path', dict(type=Path, default=None,
-            help='教师本地 tokenizer 目录；启用反馈时必填，不使用 solver tokenizer')),
+            help='Local teacher tokenizer directory. Omit to measure feedback size in UTF-8 bytes')),
         ('solver_feedback.pool_per_band', dict(type=positive, default=50)),
         ('solver_feedback.display_per_band', dict(type=positive, default=3)),
         ('solver_feedback.refresh_seconds', dict(type=positive, default=300)),
         ('solver_feedback.max_replacements_per_band', dict(type=positive, default=1)),
-        ('solver_feedback.token_budget', dict(type=positive, default=6000)),
+        ('solver_feedback.token_budget', dict(type=positive, default=6000,
+            help='Maximum feedback file size in teacher tokens when a tokenizer is supplied, or UTF-8 bytes otherwise')),
         ('solver_feedback.seed', dict(type=nonnegative, default=42)),
     ])
-    group('教师模型', [
+    group('Teacher model', [
         ('teacher.endpoint', dict(required=True)), ('teacher.request_model', dict(default='default')),
-        ('teacher.model_name', dict(help='展示名称，默认使用实际模型 ID')),
+        ('teacher.model_name', dict(help='Display name, defaulting to the served model ID')),
         ('teacher.api_mode', dict(choices=['chat_completions','responses'], default='chat_completions')),
-        ('teacher.credential_env', dict(help='只填写远端环境变量名，不填写密钥')),
+        ('teacher.credential_env', dict(help='Remote environment variable name that holds the credential')),
         ('teacher.thinking', dict(action=argparse.BooleanOptionalAction, default=None,
-            help='显式 Chat thinking 开关及独立 reasoning_content 历史；省略保持原服务行为')),
+            help='Explicit Chat thinking mode with separate reasoning_content history. Omit to use the service default')),
         ('teacher.reasoning_effort', dict(choices=['none','minimal','low','medium','high','xhigh','max'])),
         ('teacher.reasoning_summary', dict(choices=['auto','concise','detailed'])),
         ('teacher.temperature', dict(type=float)), ('teacher.top_p', dict(type=float)),
         ('teacher.top_k', dict(type=nonnegative)),
-        ('teacher.max_tokens', dict(type=nonnegative, default=0, help='0 表示不指定')),
-        ('teacher.max_context_tokens', dict(type=positive, help='Chat Completions 教师上下文容量；设置后由 Hermes 标准组件压缩，默认不启用')),
+        ('teacher.max_tokens', dict(type=nonnegative, default=0, help='Use 0 to leave the limit unspecified')),
+        ('teacher.max_context_tokens', dict(type=positive, help='Teacher context length for Chat Completions. Setting it enables Hermes context compression')),
         ('teacher.max_total_tokens', dict(type=nonnegative, default=0)),
         ('teacher.max_turns', dict(type=nonnegative, default=0)),
-        ('teacher.max_time_seconds', dict(type=positive, default=5400, help='教师episode预算，默认90分钟；reviewer缺省继承')),
+        ('teacher.max_time_seconds', dict(type=positive, default=5400, help='Teacher episode time limit in seconds, inherited by the reviewer. Defaults to 90 minutes')),
         ('teacher.timeout_seconds', dict(type=positive, default=1200)),
     ])
-    group('教师 prompt 与容器', [
+    group('Teacher prompts and containers', [
         ('generation.proposer_context', dict(type=Path,
-            help='固定 proposer-context JSON 或 analysis.md；整批共用，仅供初始出题端')),
+            help='Pinned proposer-context JSON or analysis.md shared by initial issue authors throughout the round')),
         ('generation.proposer_context_format', dict(choices=['json', 'markdown'],
-            help='省略保持旧 JSON；Markdown 必须显式指定 markdown 及 solver 身份')),
+            help='Omit for legacy JSON. Markdown requires an explicit format and solver identity')),
         ('generation.proposer_context_checkpoint', dict(type=Path,
-            help='Markdown 报告所分析的 solver checkpoint；必须与 inputs.checkpoint 一致')),
+            help='Solver checkpoint analyzed in the Markdown report. Must match inputs.checkpoint')),
         ('generation.proposer_context_revision', dict(
-            help='Markdown solver 的操作者确认 revision；不校验权重内容')),
+            help='Operator-attested solver revision for the Markdown report, accepted without verifying weights')),
         ('author.cpus', dict(type=positive, default=2)), ('author.memory_mib', dict(type=positive, default=4096)),
         ('author.command_timeout_seconds', dict(type=positive, default=60)),
         ('author.tool_timeout_seconds', dict(type=positive, default=120)),
         ('author.allowed_categories', dict(nargs='+', choices=list(TASK_CATEGORIES), default=['bug_fix','feature_request'])),
         ('author.hidden_test_pattern', dict(default='test_taskpilot_*.py')),
     ])
-    group('数据流水线', [
+    group('Data pipeline', [
         ('data_pipeline.mode', dict(choices=['issue_first'], default='issue_first',
-            help='默认 issue_first：先出题并独立改写，冻结最终题面后并行编写测试与 gold')),
+            help='issue_first generates and independently rewrites the issue, freezes the statement, then authors tests and the gold patch in parallel')),
         *[('data_pipeline.prompts.' + role, dict(type=Path, default=None))
           for role in ('issue', 'rewrite', 'tests', 'gold')],
     ])
-    group('质量门禁', [
+    group('Quality checks', [
         ('quality.enabled', dict(action=argparse.BooleanOptionalAction, default=True,
             help='issue_first requires quality review')),
         ('quality.post_review_enabled', dict(action=argparse.BooleanOptionalAction, default=None,
-            help='默认关闭；显式开关优先')),
+            help='Disabled by default unless explicitly enabled')),
         ('quality.refinement_check_enabled', dict(action=argparse.BooleanOptionalAction, default=False,
-            help='可选 refinement-check 模块；默认关闭，启用后在 refinement 验证与 pre-review 之间审阅')),
+            help='Enable refinement review between revision validation and pre-review. Disabled by default')),
         ('quality.max_repairs', dict(type=nonnegative, default=1,
-            help='全链 pre-review 修复次数上限 Q；0 禁止该类修复，不改变难度轮数 C')),
+            help='Maximum pre-review repairs per chain (Q). Zero disables these repairs while preserving C')),
         ('quality.max_post_review_repairs', dict(type=nonnegative, default=1,
-            help='全链 post-review 修复上限 R；独立于 Q，默认1，0禁用修复；末次修复仅按新校准录取/丢弃')),
-        ('quality.reviewer_model', dict(help='可选 reviewer 模型 ID；复制其余教师设置')),
-        ('quality.reviewer_endpoint', dict(help='可选 reviewer endpoint；复制其余教师设置')),
+            help='Maximum post-review repairs per chain (R), independent of Q. Defaults to 1. Zero disables repairs. The final repair uses the new calibration decision')),
+        ('quality.reviewer_model', dict(help='Optional reviewer model ID. Inherit other teacher settings')),
+        ('quality.reviewer_endpoint', dict(help='Optional reviewer endpoint. Inherit other teacher settings')),
         ('quality.reviewer_api_mode', dict(choices=['chat_completions','responses'])),
-        ('quality.reviewer_credential_env', dict(help='reviewer 独立密钥的远端环境变量名，不填写密钥')),
+        ('quality.reviewer_credential_env', dict(help='Remote environment variable name holding the reviewer credential')),
         ('quality.reviewer_thinking', dict(action=argparse.BooleanOptionalAction, default=None,
-            help='reviewer 显式 Chat thinking 开关；不影响 initial/refinement/quality-repair')),
-        ('quality.reviewer_sampling', dict(help='独立采样 JSON 对象，或 null 清除继承的教师采样设置')),
+            help='Explicit reviewer Chat thinking setting, applied only to review episodes')),
+        ('quality.reviewer_sampling', dict(help='Independent JSON sampling options, or null to clear the inherited teacher settings')),
         ('quality.reviewer_reasoning_effort', dict(choices=['none','minimal','low','medium','high','xhigh','max'],
-            help='pre/post review 与 refinement-check 的强度；省略则继承教师，quality-repair 仍使用教师强度')),
+            help='Reasoning effort for pre-review, post-review and refinement checks. Defaults to teacher effort. Quality repair uses the teacher setting')),
         *[('quality.reviewer_' + name, dict(type=nonnegative,
-            help='独立 reviewer 预算；0 清除继承的上限，省略继承教师'))
+            help='Independent reviewer budget. Use 0 to remove the inherited limit or omit to inherit the teacher limit'))
             for name in ['max_tokens','max_total_tokens','max_turns','max_context_tokens']],
-        *[('quality.reviewer_' + name, dict(type=positive, help='独立 reviewer 超时秒数；省略继承教师'))
+        *[('quality.reviewer_' + name, dict(type=positive, help='Reviewer timeout in seconds, defaulting to the teacher timeout'))
             for name in ['timeout_seconds','max_time_seconds']],
         ('prompts.quality_pre_review', dict(type=Path, default=None,
-            help='覆盖默认 issue-first-quality-pre-review.json')),
+            help='Override issue-first-quality-pre-review.json')),
         ('prompts.quality_post_review', dict(type=Path, default=None,
-            help='启用 post-review 后覆盖默认 issue-first-quality-post-review.json')),
+            help='Override issue-first-quality-post-review.json when post-review is enabled')),
         ('prompts.quality_refinement_check', dict(type=Path, default=None,
-            help='启用 refinement-check 后覆盖默认 issue-first-quality-refinement-check.json')),
+            help='Override issue-first-quality-refinement-check.json when refinement checking is enabled')),
     ])
-    group('校准预算', [
+    group('Calibration budgets', [
         ('calibration.temperature', dict(type=float, default=1.0)),
         ('calibration.top_p', dict(type=float, default=1.0)), ('calibration.top_k', dict(type=nonnegative, default=0)),
         ('calibration.max_context_tokens', dict(type=positive, default=131072)),
@@ -166,9 +167,9 @@ def parser():
         ('grading.wait_seconds', dict(type=positive, default=2100)),
         ('grading.cpus', dict(type=positive, default=2)), ('grading.memory_mib', dict(type=positive, default=4096)),
     ])
-    group('服务与 Ray', [
+    group('Services and Ray', [
         ('solver.manifest', dict(type=Path,
-            help='可选常驻 solver 的本地 JSON manifest；固定绝对路径与 SHA-256，不创建或停止外部引擎')),
+            help='Local JSON manifest for an optional resident solver. Pin its absolute path and SHA-256; the batch leaves external engines running')),
         ('services.generator_url', dict(required=True)), ('services.solver_url', dict(required=True)),
         ('services.grader_url', dict(required=True)), ('ray.router_url', dict(required=True)),
         ('ray.address', dict(default='127.0.0.1:6379')),
@@ -176,21 +177,21 @@ def parser():
         ('ray.solver_nodes', dict(nargs='+', default=['127.0.0.1'])),
         ('ray.resource_name', dict(default='taskpilot_rollout')),
         ('ray.actor_cpus', dict(type=float, default=1.0)),
-        ('rollout.max_concurrency', dict(type=positive, help='默认 W×N；不等于申请的 CPU 数')),
+        ('rollout.max_concurrency', dict(type=positive, help='Maximum concurrency, defaulting to W times N. CPU reservations are configured separately')),
         ('rollout.cpus', dict(type=positive, default=2)), ('rollout.memory_mib', dict(type=positive, default=4096)),
         ('vllm.engines_per_node', dict(type=positive, default=8)),
         ('vllm.tensor_parallel_size', dict(type=positive, default=1,
-            help='每个引擎使用的 GPU 数；TP>1 使用单机 mp 后端')),
+            help='GPUs per engine. TP greater than 1 uses single-node multiprocessing')),
         ('vllm.gpu_memory_utilization', dict(type=float, default=.9)),
         ('vllm.max_num_batched_tokens', dict(type=positive, default=32768)),
         ('vllm.seed', dict(type=nonnegative, default=42)),
     ])
-    group('启动慢爬升', [
+    group('Startup ramp', [
         ('ramp.initial', dict(type=positive, default=30)), ('ramp.tick_seconds', dict(type=positive, default=300)),
         ('ramp.batch', dict(type=positive, default=1)), ('ramp.batch_seconds', dict(type=float, default=5)),
         ('ramp.step', dict(type=positive, default=30)), ('ramp.slow_step', dict(type=positive, default=10)),
     ])
-    p.add_argument('--dry-run', action='store_true', help='只检查本地参数并打印最终配置；不写目录、不操作服务或 Ray')
+    p.add_argument('--dry-run', action='store_true', help='Validate local arguments and print the effective config without writing directories or contacting services or Ray')
     return p
 
 
@@ -198,7 +199,7 @@ def build_config(args):
     a = vars(args)
     get = a.__getitem__
     if get('data_pipeline.mode') != 'issue_first':
-        raise ValueError('新运行仅支持 data_pipeline.mode=issue_first')
+        raise ValueError('New runs require data_pipeline.mode=issue_first')
     refine_enabled = get('refinement.enabled')
     post_review = get('quality.post_review_enabled')
     if post_review is None:
@@ -208,12 +209,12 @@ def build_config(args):
         if stage == 'refinement_check' and not refine_enabled:
             continue
         if not enabled and get('prompts.quality_' + stage) is not None:
-            raise ValueError('显式 quality prompt override requires enabling ' + stage)
+            raise ValueError('Explicit quality prompt override requires enabling ' + stage)
     root = get('run.dir').expanduser().absolute()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', root.name) or root.name in {'shared','source'}:
-        raise ValueError('run 目录名必须是有效且非保留的实验名称')
+        raise ValueError('Run directory must have a valid, nonreserved experiment name')
     if get('teacher.reasoning_summary') and not get('teacher.reasoning_effort'):
-        raise ValueError('reasoning_summary 需要 reasoning_effort')
+        raise ValueError('reasoning_summary requires reasoning_effort')
     sampling = {k:get('teacher.'+k) for k in ['temperature','top_p','top_k'] if get('teacher.'+k) is not None}
     reasoning = (dict(effort=get('teacher.reasoning_effort'), summary=get('teacher.reasoning_summary'))
                  if get('teacher.reasoning_effort') else None)
@@ -329,16 +330,18 @@ def build_config(args):
             for role in ('issue', 'rewrite', 'tests', 'gold')})
     if get('solver_feedback.enabled'):
         tokenizer = get('solver_feedback.tokenizer_path')
-        if tokenizer is None:
-            raise ValueError('启用 solver_feedback 必须指定教师的 --solver_feedback.tokenizer_path')
-        config['solver_feedback'] = dict(enabled=True, tokenizer_path=str(tokenizer.resolve()),
+        config['solver_feedback'] = dict(enabled=True,
             **{name: get('solver_feedback.' + name) for name in ('pool_per_band', 'display_per_band',
                 'refresh_seconds', 'max_replacements_per_band', 'token_budget', 'seed')})
+        if tokenizer is not None:
+            config['solver_feedback']['tokenizer_path'] = str(tokenizer.resolve())
+    else:
+        config['solver_feedback'] = dict(enabled=False)
     if get('solver.manifest') is not None:
         if not get('solver.manifest').is_file():
-            raise ValueError('solver.manifest 必须为本地普通 JSON 文件')
+            raise ValueError('solver.manifest must be a local regular JSON file')
         config['runtime']['external_solver'] = artifact(get('solver.manifest'))
-    # 单一路径绑定整个源码包；不扫描文件、不检查开发目录是否变化。
+    # Bind the complete source snapshot by path without scanning files or checking the development checkout.
     if get('run.source_snapshot') is not None:
         source = get('run.source_snapshot').resolve(strict=True)
         metadata = json.loads((source / 'source-build.json').read_text())
@@ -354,11 +357,11 @@ def build_config(args):
     validate_document('run-config', config)
     router = urlsplit(config['execution']['solver_endpoint'])
     if router.scheme != 'http' or router.hostname != get('ray.control_node') or router.port is None or router.path not in ('','/','/v1','/v1/'):
-        raise ValueError('router_url 需要控制节点 HTTP 地址、显式端口和可选 /v1')
+        raise ValueError('router_url requires the control node HTTP address, an explicit port and an optional /v1 path')
     if not get('ray.control_node').strip():
-        raise ValueError('控制节点不能为空')
+        raise ValueError('Control node must not be empty')
     if not get('ray.address').strip() or not get('ray.resource_name').strip():
-        raise ValueError('Ray 地址与资源名不能为空')
+        raise ValueError('Ray address and resource name must not be empty')
     check_run_inputs(config)
     return root, config
 
@@ -368,7 +371,7 @@ async def execute(config, root):
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     def request_stop():
-        logging.getLogger(__name__).warning('收到停止信号，关闭新准入并等待在途链收尾')
+        logging.getLogger(__name__).warning('Stop requested. Closing admission and draining active chains')
         stop.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, request_stop)
@@ -394,7 +397,7 @@ def main(argv=None):
         logging.basicConfig(level=vars(args)['run.log_level'], format='%(asctime)s %(levelname)s %(name)s %(message)s',
             handlers=[logging.StreamHandler(), logging.FileHandler(root/'logs/driver.log')], force=True)
         result = asyncio.run(execute(config, root))
-        logging.info('运行结束 target_met=%s selected=%s', result['target_met'], len(result['selected']))
+        logging.info('Round finished: target_met=%s selected=%s', result['target_met'], len(result['selected']))
         return 0 if result['target_met'] else 3
     except (OSError, ValueError) as exc:
         p.exit(2, str(exc)+'\n')

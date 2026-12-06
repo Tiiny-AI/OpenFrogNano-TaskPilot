@@ -105,12 +105,12 @@ def check_solver_failure_response(request: GradeRequest, response: dict) -> None
         try:
             check_job(job, dict(schema_version=1, **job["binding"]))
         except (ProtocolError, KeyError, TypeError) as exc:
-            raise ContractError("已归因的求解失败缺少有效的原始 grader 报告") from exc
+            raise ContractError("An attributed solver failure requires a valid original grader report") from exc
         if response["code"] == "solver_patch_prepare":
             preparation = patch_prepare_failure(job)
             if (preparation is None or preparation[0] != proof["exception"]
                     or proof["prepare_log_ref"]["sha256"] != preparation[1]["sha256"]):
-                raise ContractError("补丁准备失败的阶段、异常或日志与原始评分报告不一致")
+                raise ContractError("Patch preparation stage, exception or logs differ from the original grading report")
         else:
             classifier = {"solver_test_timeout": test_timeout_group,
                           "solver_test_killed": test_killed_group,
@@ -118,7 +118,7 @@ def check_solver_failure_response(request: GradeRequest, response: dict) -> None
             group = classifier(job)
             if (group != proof["test_group"]
                     or proof["test_log_ref"]["sha256"] != job["report"]["logs"][-1]["sha256"]):
-                raise ContractError("测试异常阶段或日志与原始评分报告不一致")
+                raise ContractError("Test exception stage or logs differ from the original grading report")
         bound = job["binding"]
         for key, value in dict(attempt_id=request.attempt_id, task_id=request.grading["task_id"],
                                task_revision=request.grading["task_revision"], mode="patch").items():
@@ -132,10 +132,10 @@ def check_solver_failure_response(request: GradeRequest, response: dict) -> None
         validate_document("validation-record", validation)
         if (not validation["valid"] or validation["error"] is not None
                 or (validation["task_id"], validation["task_revision"]) != (response["task_id"], response["task_revision"])):
-            raise ContractError("求解失败计零需要当前任务的有效验证记录")
+            raise ContractError("Scoring a solver failure as zero requires a valid validation record for this task")
         for kind in ("environment", "grading"):
             _same(bound[kind + "_ref"]["sha256"], validation[kind + "_sha256"],
-                  "测试超时所使用的已验证资源摘要")
+                  "Validated resource digest used for the test timeout")
 
 
 def solver_failure_artifact_keys(response: dict) -> tuple[str, ...]:
@@ -226,9 +226,9 @@ def patch_prepare_failure(job: dict) -> tuple[str, dict] | None:
 def episode_action(parsed_tool_calls: list | None, *, parse_error: bool = False) -> str:
     """Fixed contract after the adapter parses native/OpenAI/XML tool syntax."""
     if parse_error or (parsed_tool_calls is not None and type(parsed_tool_calls) is not list):
-        raise ContractError("工具调用解析失败，不能视为自然终止")
+        raise ContractError("Malformed tool call cannot count as a natural finish")
     if parsed_tool_calls and any(type(call) is not dict or not call for call in parsed_tool_calls):
-        raise ContractError("工具调用解析失败，不能视为自然终止")
+        raise ContractError("Malformed tool call cannot count as a natural finish")
     return "continue" if parsed_tool_calls else "final"
 
 

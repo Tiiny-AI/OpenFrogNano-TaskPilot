@@ -343,7 +343,7 @@ def test_cached_context_cannot_be_attached_outside_its_run(round_setup, tmp_path
     outside = tmp_path / 'unrelated-bundle'
     shutil.copytree(source, outside)
     shutil.rmtree(outside / 'calibration')
-    with pytest.raises(ContractError, match='所属 run'):
+    with pytest.raises(ContractError, match='owning run'):
         CalibrationRunner(outside, selected['task_path'], context.config, None, None, context=context)
 
 
@@ -522,17 +522,17 @@ def test_busy_image_release_does_not_close_round_after_teacher_timeout(round_set
 def test_ramp_target_grows_linearly_and_more_slowly_on_teacher_failure():
     from taskpilot.generation import round as round_module
     grow = round_module.ramp_target
-    # 干净 tick 也只增加固定小步长，窗口较大时不会重新转为翻倍。
+    # A clean tick uses a fixed increment even for wide windows.
     assert grow(10, 300, 0) == 40
     assert grow(128, 300, 0) == 158
     assert grow(280, 300, 0) == 300
     assert grow(200, 200, 0) == 200
     assert grow(32, 4, 0) == 4
-    # 有教师故障时，步长进一步缩小。
+    # A teacher failure further reduces the increment.
     assert grow(10, 300, 1) == 20
     assert grow(64, 200, 7) == 74
     assert grow(200 - 1, 200, 3) == 200
-    # 窗口单调不减：任何观测下都不会收窄，因此在途链永不被 ramp 打断
+    # The window never narrows or interrupts an active chain.
     for target in (32, 64, 128, 200):
         for overloads in (0, 1, 9):
             assert grow(target, 200, overloads) >= target
@@ -541,16 +541,16 @@ def test_ramp_target_grows_linearly_and_more_slowly_on_teacher_failure():
 def test_teacher_overload_counts_only_generation_stage_failures():
     from taskpilot.generation.round import teacher_overload
     assert not teacher_overload(dict(error=None))
-    # 非基础设施失败一律不计，即使发生在生成阶段
+    # Non-infrastructure failures do not slow the ramp, including during generation.
     assert not teacher_overload(dict(error=dict(kind='invalid_task', phase='generation')))
-    # 源检查失败与并发无关（实测从 3 到 83 的并发下都照常发生），不参与加宽节奏
+    # Source-check failures occurred at concurrency levels from 3 to 83. Exclude them from ramp decisions.
     assert not teacher_overload(dict(error=dict(kind='infra_error', phase='source_check',
                                                 code='source_environment_error',
                                                 source_check_ref=dict(path='/x/record.json', sha256='a' * 64))))
-    # 验证与校准阶段的基础设施故障同样与 GLM 负载无关
+    # Validation and calibration infrastructure failures do not indicate teacher load.
     assert not teacher_overload(dict(error=dict(kind='infra_error', phase='validation')))
     assert not teacher_overload(dict(error=dict(kind='infra_error', phase='calibration')))
-    # 死在教师生成调用中的故障按阶段计数，因此超时、503 和任何没见过的故障模式都自动计入
+    # Count infrastructure failures by teacher phase so timeouts, 503 responses and unfamiliar error codes are covered.
     assert teacher_overload(dict(error=dict(kind='infra_error', phase='generation',
                                             message='RuntimeError: APITimeoutError: Request timed out.')))
     assert teacher_overload(dict(error=dict(kind='infra_error', phase='generation',
@@ -569,11 +569,11 @@ class _WindowImages:
 def _round_with_window(x, monkeypatch, *, window, ramp_initial, initial_tasks):
     from taskpilot.generation import round as round_module
     monkeypatch.setattr(round_module, 'RAMP_INITIAL_TASKS', ramp_initial)
-    # tick 远大于本次运行，窗口在测试期间不会加宽，只考察开局填充宽度
+    # The tick exceeds the test duration so only the initial window size affects the test.
     monkeypatch.setattr(round_module, 'RAMP_TICK_SECONDS', 3600.0)
-    # 此处只验证窗口宽度；发射间隔由虚拟时钟测试覆盖。
+    # This checks the window size. A separate virtual-clock test covers dispatch spacing.
     monkeypatch.setattr(round_module, 'RAMP_BATCH_SECONDS', 0.0)
-    # 端到端 W 必须同时出现在生成配置和运行配置里
+    # Both generation and run configuration must specify the end-to-end W.
     gen = json.loads(x['gen_path'].read_text())
     gen['execution']['max_inflight_tasks'] = window
     x['gen_path'].write_bytes(encoded(gen))
@@ -592,16 +592,16 @@ def test_startup_ramp_holds_admission_below_the_window(round_setup, monkeypatch)
     x = round_setup
     result, images = _round_with_window(x, monkeypatch, window=4, ramp_initial=1, initial_tasks=4)
     assert images.peak == 1 and result['window']['peak'] == 1
-    # 第一条链录取即达到 T，入口随之关闭，因此没有第二条链被发射
+    # The first admitted chain reaches T and closes admission before a second chain can start.
     assert result['initial_tasks'] == 1 and result['target_met']
 
 
 def test_source_check_rejections_do_not_brake_the_ramp(round_setup, monkeypatch):
-    """链全部死在源检查时，ramp 既不刹车也不停摆：名额立刻回收，target 照常加宽。"""
+    """Source-check failures release their slots immediately. The window continues to grow."""
     from taskpilot.generation import round as round_module
     x = round_setup
     monkeypatch.setattr(round_module, 'RAMP_INITIAL_TASKS', 1)
-    # tick 取 0：每次唤醒都调整，测试不依赖墙钟
+    # A zero tick adjusts the window on every wakeup without waiting for wall-clock time.
     monkeypatch.setattr(round_module, 'RAMP_TICK_SECONDS', 0.0)
     monkeypatch.setattr(round_module, 'RAMP_BATCH_SECONDS', 0.0)
 
@@ -621,11 +621,11 @@ def test_source_check_rejections_do_not_brake_the_ramp(round_setup, monkeypatch)
 
     adjusts = [e for e in json.loads((x['output'] / 'round-metrics.json').read_text())['events']
                if e.get('stage') == 'ramp']
-    # 源检查拒绝带 source_check_ref，不计入刹车信号，因此 target 单调加宽到 W
+    # Source-check rejections carry source_check_ref and allow the window to grow toward W.
     assert adjusts and all(e['overloads'] == 0 for e in adjusts)
     assert [e['target'] for e in adjusts] == sorted(e['target'] for e in adjusts)
     assert adjusts[-1]['target'] == 4
-    # 候选被逐个消耗，窗口没有停摆；全程没有发生任何教师调用
+    # Candidates continue to be consumed without invoking the teacher.
     assert result['initial_tasks'] >= 6 and not x['calls']
     assert not result['selected'] and not result['target_met']
     assert all(r['error']['kind'] == 'invalid_task' and 'source_check_ref' in r['error']
@@ -633,7 +633,7 @@ def test_source_check_rejections_do_not_brake_the_ramp(round_setup, monkeypatch)
 
 
 def test_generation_failure_records_its_phase_and_slows_the_ramp(round_setup, monkeypatch):
-    """教师失败保留 phase 证据，并选用比干净 tick 更小的加宽步长。"""
+    """Teacher failures preserve the phase and reduce the next increment."""
     from taskpilot.generation import round as round_module
     x = round_setup
     monkeypatch.setattr(round_module, 'RAMP_INITIAL_TASKS', 1)
@@ -656,7 +656,7 @@ def test_generation_failure_records_its_phase_and_slows_the_ramp(round_setup, mo
     adjusts = [e for e in json.loads((x['output'] / 'round-metrics.json').read_text())['events']
                if e.get('stage') == 'ramp']
     assert adjusts and all(e['overloads'] >= 1 for e in adjusts)
-    assert adjusts[0]['target'] == 2  # 若误走干净分支则为 3。
+    assert adjusts[0]['target'] == 2  # The clean branch would produce 3.
 
 
 def test_window_opens_at_once_when_ramp_is_disabled(round_setup, monkeypatch):

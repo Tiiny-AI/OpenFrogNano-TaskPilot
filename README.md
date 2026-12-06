@@ -48,7 +48,9 @@ Requires Python 3.12+:
 pip install -e ".[test]"
 ```
 
-The optional `feedback` extra installs `transformers` for token counting:
+Solver feedback is enabled by default for new rounds. After a task completes calibration and passes the quality checks, its result can appear in `solver_feedback.json` for the next issue author. Inspect `solver-feedback/events.jsonl` under the pipeline output for `record`, `published`, and `snapshot_used` events.
+
+The default feedback limit is 6000 UTF-8 bytes for the entire serialized file. To count teacher tokens instead, set `solver_feedback.tokenizer_path` to the local teacher tokenizer directory and install the `feedback` extra. Both modes use the limit in `solver_feedback.token_budget`. Disable feedback with `--no-solver_feedback.enabled` in the flag-based launcher or `enabled = false` under `[solver_feedback]` in the TOML template.
 
 ```bash
 pip install -e ".[feedback,test]"

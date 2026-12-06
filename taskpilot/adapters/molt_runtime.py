@@ -222,7 +222,7 @@ class MoltRuntime:
         self.ray_address, self.control_node = ray_address, control_node
         self.solver_nodes = tuple(solver_nodes)
         if not self.solver_nodes or len(set(self.solver_nodes)) != len(self.solver_nodes):
-            raise ValueError("solver_nodes 必须是非空且无重复的节点列表")
+            raise ValueError("solver_nodes must be a nonempty list of distinct nodes")
         self.max_context_tokens, self.cpus_per_environment = max_context_tokens, cpus_per_environment
         self.rollout_resource_name = rollout_resource_name
         self.actor_cpus, self.max_concurrency = actor_cpus, max_concurrency

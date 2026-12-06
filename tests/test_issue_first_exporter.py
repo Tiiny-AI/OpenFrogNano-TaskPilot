@@ -14,7 +14,7 @@ from submission_fixtures import invoke, spec, unpack
 pytestmark = pytest.mark.usefixtures('offline_only')
 
 
-STATEMENT = '  Expose value two.\r\nPreserve Unicode é and 观测.\n'
+STATEMENT = '  Expose value two.\r\nPreserve Unicode é and the observation 🔎.\n'
 TEST = 'tests/test_taskpilot_new.py'
 
 

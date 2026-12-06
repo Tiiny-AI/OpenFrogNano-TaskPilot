@@ -40,7 +40,7 @@ def build_bundle(root, task_id, environment, inventory, config, rendered_prompt,
     from taskpilot.generation.exporter import decode, coverage_warnings
     candidate = decode(files["candidate.json"])
     if not isinstance(candidate, dict):
-        raise ContractError("candidate-work 必须为 JSON 对象")
+        raise ContractError("candidate-work must be a JSON object")
     validate_document("existing-tests", inventory)
     discover = 'f2p_tests' not in candidate
     # Until validate classifies the hidden tests, only the original P2P is fixed.

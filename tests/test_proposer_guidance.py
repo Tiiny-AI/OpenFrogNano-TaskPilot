@@ -181,8 +181,9 @@ def test_malformed_or_oversized_markdown_rejected(tmp_path, raw):
 
 
 def test_markdown_sha_and_boundaries(tmp_path):
-    ref = markdown_ref(tmp_path, ('# 分析\n' + 'x' * (256 * 1024 - 9)).encode('utf-8'))
-    assert guidance.load(dict(proposer_context=ref))['text'].startswith('# 分析\n')
+    heading = '# Analysis 🔍\n'
+    ref = markdown_ref(tmp_path, heading.encode('utf-8').ljust(256 * 1024, b'x'))
+    assert guidance.load(dict(proposer_context=ref))['text'].startswith(heading)
     Path(ref['path']).write_text('# Changed report')
     with pytest.raises(ContractError, match='SHA256 mismatch'):
         guidance.freeze(dict(proposer_context=ref), tmp_path / 'run')

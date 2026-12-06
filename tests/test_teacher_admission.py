@@ -377,5 +377,5 @@ def test_split_configs_reject_mismatched_g_before_external_work(round_setup):
     config = json.loads(x['run_path'].read_text())
     config['execution']['max_teacher_episodes'] = 2
     x['run_path'].write_bytes(encoded(config))
-    with pytest.raises(ContractError, match='上限 G'):
+    with pytest.raises(ContractError, match='limit G'):
         load_inputs(x['gen_path'], x['run_path'])

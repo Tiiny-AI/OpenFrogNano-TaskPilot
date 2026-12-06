@@ -40,7 +40,7 @@ def episode(hermes, prompt_index, task, config):
                         max_tokens=config["max_tokens"], temperature=config["temperature"], top_p=config["top_p"],
                         timeout=min(config["request_timeout"], remaining))
             started = time.monotonic()
-            response = client.chat.completions.create(**args) # 调用OpenAI API，LLM推理生成响应
+            response = client.chat.completions.create(**args) # Request the next model response.
             calls += 1
             h._record_policy_usage(usage, response, time.monotonic()-started)
             choice = response.choices[0]

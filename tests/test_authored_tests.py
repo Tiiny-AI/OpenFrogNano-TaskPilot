@@ -293,7 +293,7 @@ def test_pending_task_cannot_enter_solver_grading(author, tmp_path):
     with pytest.raises(AdapterError, match='classified'):
         asyncio.run(grader.grade(request))
     from taskpilot.contracts import ContractError
-    with pytest.raises(ContractError, match='分类'):
+    with pytest.raises(ContractError, match='classified'):
         _validation(_Reader(grader.root), {}, grader.package, '')
     assert not client.requests
 

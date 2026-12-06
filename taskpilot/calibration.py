@@ -30,7 +30,7 @@ def save(path, data, *, exclusive=False):
         stream.flush()
     # Read back instead of assuming shared-FUSE atomic/transactional semantics.
     if path.read_bytes() != raw:
-        raise ContractError(f"记录写入校验失败：{path}")
+        raise ContractError(f"Record write verification failed: {path}")
 
 
 def reference(path, root=None):
@@ -51,7 +51,7 @@ def freeze_context(root, config_path, *, checked_config=None, shared_config=Fals
     config, _ = read_json_file(config_path)
     validate_document("run-config", config)
     if checked_config is not None and config != checked_config:
-        raise ContractError("校准配置与整轮已检查配置不一致")
+        raise ContractError("Calibration configuration differs from the validated round configuration")
     check_run_inputs(config)
 
     def copy(source, destination):
@@ -60,7 +60,7 @@ def freeze_context(root, config_path, *, checked_config=None, shared_config=Fals
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
             if destination.read_bytes() != data:
-                raise ContractError(f"冻结文件已有不同内容：{destination}；请创建新 run")
+                raise ContractError(f"Frozen file already contains different data: {destination}. Create a new run")
         else:
             with destination.open("xb") as stream:
                 stream.write(data)
@@ -73,7 +73,7 @@ def freeze_context(root, config_path, *, checked_config=None, shared_config=Fals
     destination = context / 'calibration-context.json'
     if destination.exists():
         if read_json_file(destination)[0] != document:
-            raise ContractError("已有校准上下文不一致；请使用新 run")
+            raise ContractError("Existing calibration context differs. Create a new run")
     else:
         save(destination, document, exclusive=True)
     return _context(_Reader(root), dict(reference(destination, root), scope="run"))
@@ -90,16 +90,16 @@ class CalibrationRunner:
         self.context = context if context is not None else load_calibration_context(self.root)
         self.checkpoint = self.context.checkpoint
         if self.context.config != config:
-            raise ContractError("不能在同一 run 中修改运行配置")
+            raise ContractError("Cannot change the configuration of an existing run")
         if self.context.reference["scope"] == "run":
             if self.root == self.context.root or not self.root.is_relative_to(self.context.root):
-                raise ContractError("题目 bundle 必须位于所属 run 上下文目录内")
+                raise ContractError("Task bundle must be inside the owning run context directory")
         elif self.root != self.context.root:
-            raise ContractError("bundle 上下文必须位于当前 bundle 内")
+            raise ContractError("Bundle context must be inside the current bundle")
         self.validation_path = self.root / "validation/validation.json"
         self.record_root = self.root / "calibration" / self.package.task["task_id"]
         if self.record_root.exists():
-            raise ContractError("校准目录已存在；不支持再次执行，请使用新 run")
+            raise ContractError("Calibration directory already exists. Create a new run to calibrate again")
         _, task_sha = read_json_file(self.root / task_path)
         identities = {kind: digest for kind, _, _, digest in self.package.identities}
         self.identity = dict(schema_version=1, task_id=self.package.task["task_id"],
@@ -122,7 +122,7 @@ class CalibrationRunner:
                                                   self.package.grading, self.package.environment, patch), failure)
         if failure["code"] in VALIDATED_GRADING_FAILURE_CODES:
             if failure["attribution"]["validation_ref"]["sha256"] != self.validation_ref["sha256"]:
-                raise ContractError("求解失败证据未绑定当前题目验证记录")
+                raise ContractError("Solver failure evidence is not bound to the validation record for this task")
 
     async def _attempt(self, seed):
         attempt_id = self._attempt_id(seed)
@@ -158,7 +158,7 @@ class CalibrationRunner:
             except AdapterError as exc:
                 if exc.kind == ErrorKind.TASK_FAILURE and exc.code in EVIDENCED_GRADING_FAILURE_CODES:
                     if exc.evidence is None:
-                        raise ContractError("已归因的求解失败缺少评分证据") from exc
+                        raise ContractError("An attributed solver failure requires grading evidence") from exc
                     failure = exc.evidence
                     self._check_failure(record, failure, grade_id)
                     failure_path = directory / "grading-failure.json"
@@ -178,7 +178,7 @@ class CalibrationRunner:
                 record["grade_ref"] = reference(directory / "grade.json", self.root)
         validate_document("attempt-record", record)
         if record["end_reason"] != "infra_error" and record["trace_ref"] is None:
-            raise ContractError("有效尝试必须保存完整轨迹")
+            raise ContractError("A valid attempt requires a complete trajectory")
         save(directory / "attempt.json", record, exclusive=True)
         return record, grade
 
@@ -188,7 +188,7 @@ class CalibrationRunner:
         try:
             self.record_root.mkdir(parents=True)
         except FileExistsError as exc:
-            raise ContractError("校准目录已存在；不支持再次执行，请使用新 run") from exc
+            raise ContractError("Calibration directory already exists. Create a new run to calibrate again") from exc
         failures = []
 
         async def slot(seed):

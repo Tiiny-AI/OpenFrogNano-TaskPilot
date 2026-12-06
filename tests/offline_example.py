@@ -46,7 +46,7 @@ def toml_text(data: dict) -> str:
 def build(destination: Path) -> Path:
     destination = destination.resolve()
     if destination.is_relative_to(REPO) or destination.exists():
-        raise ValueError("样例必须写入仓库之外的新目录，不能覆盖已有目录")
+        raise ValueError("Create the example in a new directory outside the repository. The destination must not already exist")
     destination.mkdir(parents=True)
     (destination / "README.txt").write_text("Synthetic phase-0 fixture only. No inference, testing, training or real model weights.\n")
     model = destination / "model"

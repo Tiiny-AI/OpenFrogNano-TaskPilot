@@ -72,7 +72,7 @@ def test_solver_projection_excludes_hidden_resources_and_diagnostics():
 def test_removed_task_fields_are_rejected(field):
     task = read(FIXTURE, TASK)
     task[field] = "legacy"
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         validate_document("task", task)
 
 
@@ -80,14 +80,14 @@ def test_removed_task_fields_are_rejected(field):
 def test_task_does_not_duplicate_resource_checksums(field):
     task = read(FIXTURE, TASK)
     task[field]["sha256"] = "0" * 64
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         validate_document("task", task)
 
 
 def test_removed_snapshot_check_is_rejected():
     env = read(FIXTURE, ENV)
     env["snapshot_check"] = "git rev-parse HEAD"
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         validate_document("environment", env)
 
 
@@ -139,7 +139,7 @@ def test_file_corruption_is_detected(bundle, artifact):
 
 def test_missing_resource_file_is_rejected(bundle):
     (bundle / "resources/gold-001/r1/implementation.patch").unlink()
-    with pytest.raises(ContractError, match="引用文件不可用"):
+    with pytest.raises(ContractError, match="Referenced file unavailable"):
         check_bundle(bundle)
 
 
@@ -177,7 +177,7 @@ def test_ambiguous_grading_conditions_are_rejected(problem):
 
 def test_duplicate_task_revision_is_rejected(bundle):
     shutil.copyfile(bundle / TASK, bundle / "tasks/duplicate.json")
-    with pytest.raises(ContractError, match="重复任务 revision"):
+    with pytest.raises(ContractError, match="Duplicate task revision"):
         check_bundle(bundle)
 
 
@@ -189,7 +189,7 @@ def test_same_resource_identity_cannot_have_different_contents(bundle):
     task = read(bundle, "tasks/task-001/r2.json")
     task["grading_ref"]["revision"] = 1
     write(bundle, "tasks/task-001/r2.json", task)
-    with pytest.raises(ContractError, match="同一资源身份对应不同内容"):
+    with pytest.raises(ContractError, match="Conflicting content for resource identity"):
         check_bundle(bundle)
 
 
@@ -202,7 +202,7 @@ def test_same_environment_identity_cannot_have_different_contents(bundle):
     task["environment_ref"]["path"] = relative
     task["environment_ref"]["sha256"] = hashlib.sha256((bundle / relative).read_bytes()).hexdigest()
     write(bundle, "tasks/task-001/r2.json", task)
-    with pytest.raises(ContractError, match="同一资源身份对应不同内容"):
+    with pytest.raises(ContractError, match="Conflicting content for resource identity"):
         check_bundle(bundle)
 
 
@@ -212,7 +212,7 @@ def test_symlink_cannot_escape_bundle(bundle, tmp_path):
     shutil.copyfile(original, outside)
     original.unlink()
     original.symlink_to(outside)
-    with pytest.raises(ContractError, match="bundle 内文件"):
+    with pytest.raises(ContractError, match="file inside the bundle"):
         check_bundle(bundle)
 
 
@@ -238,7 +238,7 @@ def test_generated_provenance_requires_checked_config_and_prompt(bundle):
     check_bundle(bundle)
     incomplete = deepcopy(provenance)
     incomplete["records"] = []
-    with pytest.raises(ContractError, match="带摘要"):
+    with pytest.raises(ContractError, match="with digests"):
         validate_document("provenance", incomplete)
     (bundle / prompt_path).write_text("Changed fixture prompt.")
     with pytest.raises(ContractError, match="SHA-256"):
@@ -261,14 +261,14 @@ def test_invalid_json_cannot_hide_identity_errors(bundle, problem):
 
 def test_cli_reports_bundle_errors_and_outputs_only_one_solver_row(bundle, capsys):
     assert main(["check-bundle", str(bundle)]) == 0
-    assert "2 个任务版本" in capsys.readouterr().out
+    assert "2 task revisions" in capsys.readouterr().out
     assert main(["show-solver-input", str(bundle), TASK]) == 0
     row = json.loads(capsys.readouterr().out)
     assert row["task"]["revision"] == 1
     assert main(["show-solver-input", str(bundle), "missing.json"]) == 2
     output = capsys.readouterr()
     assert not output.out
-    assert "协议检查失败" in output.err
+    assert "Contract check failed" in output.err
 
 
 def test_schema_export_to_requested_directory(tmp_path):

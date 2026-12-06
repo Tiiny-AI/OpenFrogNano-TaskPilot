@@ -142,14 +142,15 @@ def test_draft_lists_missing_parameters_and_cannot_be_frozen(tmp_path, capsys):
     assert config.data['refinement']['max_revisions'] == 4
     assert set(config.data['refinement']) == {'enabled', 'max_revisions'}
     assert config.data['refinement']['enabled'] is False
+    assert config.data['solver_feedback'] == {'enabled': True}
     assert "calibration.N" not in config.pending
     assert "generation.max_tokens" not in config.pending
     assert config.data["generation"]["max_tokens"] is None
     assert config.data["generation"]["deployment_version"] is None
-    with pytest.raises(ConfigError, match="待定字段"):
+    with pytest.raises(ConfigError, match="Missing fields"):
         load_run_config(REPO / "configs/run.toml", ready=True)
     destination = tmp_path / "effective.json"
-    with pytest.raises(ConfigError, match="不能冻结"):
+    with pytest.raises(ConfigError, match="Cannot freeze"):
         freeze_run_config(config, destination)
     assert not destination.exists()
     assert main(["check-run-config", str(REPO / "configs/run.toml"), "--ready"]) == 2
@@ -163,10 +164,10 @@ def test_overrides_are_typed_frozen_and_cannot_overwrite(example):
     assert read(output)["calibration"]["budget"]["max_turns"] == 5
     assert builder.artifact(output)["sha256"] == digest
     original = output.read_bytes()
-    with pytest.raises(ConfigError, match="无法写入"):
+    with pytest.raises(ConfigError, match="Cannot write"):
         freeze_run_config(config, output)
     assert output.read_bytes() == original
-    with pytest.raises(ConfigError, match="未知字段"):
+    with pytest.raises(ConfigError, match="(?i)unknown field"):
         apply_overrides({}, ["calibration.termination_rule=\"legacy\""])
 
 
@@ -194,7 +195,7 @@ def test_ready_config_checks_actual_prompt_and_input_digests(example):
 def test_fixed_hermes_behavior_is_not_a_run_field(example, field):
     config = read(example / "dataset/calibration/effective-config.json")
     config[field] = "legacy"
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         validate_document("run-config", config)
 
 
@@ -203,7 +204,7 @@ def test_hermes_end_rule_and_rollout_visibility_boundary(example):
 
     assert episode_action(None) == episode_action([]) == "final"
     assert episode_action([{"name": "terminal", "arguments": {}}]) == "continue"
-    with pytest.raises(ContractError, match="解析失败"):
+    with pytest.raises(ContractError, match="Malformed tool call"):
         episode_action([], parse_error=True)
     root = example / "dataset"
     package = load_task_package(root, "tasks/task-001/r1.json")
@@ -215,7 +216,7 @@ def test_hermes_end_rule_and_rollout_visibility_boundary(example):
     assert payload["visible_reasoning"] is False
     assert "reasoning_disabled" not in payload
     request["solver_input"]["gold_patch_ref"] = package.task["gold_patch_ref"]
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         RolloutRequest(**request)
 
 
@@ -305,11 +306,11 @@ def test_environment_index_binds_ids_digests_and_unique_versions(example):
     index = read(path)
     index["environments"][0]["environment_id"] = "wrong-id"
     builder.write(path, index)
-    with pytest.raises(ContractError, match="身份"):
+    with pytest.raises(ContractError, match="identity"):
         check_environment_index(path)
     index["environments"].append(deepcopy(index["environments"][0]))
     builder.write(path, index)
-    with pytest.raises(ContractError, match="重复"):
+    with pytest.raises(ContractError, match="duplicate environment revisions"):
         check_environment_index(path)
 
 
@@ -320,7 +321,7 @@ def test_environment_index_binds_ids_digests_and_unique_versions(example):
 def test_removed_run_metadata_is_rejected(example, field, value):
     config = read(example / "dataset/calibration/effective-config.json")
     config[field] = value
-    with pytest.raises(ContractError, match="未知字段"):
+    with pytest.raises(ContractError, match="(?i)unknown field"):
         validate_document("run-config", config)
 
 
@@ -386,7 +387,7 @@ def test_published_dataset_requires_its_own_context(example):
     manifest = read(root / "manifest.json")
     manifest["calibration_context_ref"]["scope"] = "run"
     builder.write(root / "manifest.json", manifest)
-    with pytest.raises(ContractError, match="自身的公共校准上下文"):
+    with pytest.raises(ContractError, match="its own shared calibration context"):
         check_dataset(root)
 
 
@@ -408,7 +409,7 @@ def test_infrastructure_error_does_not_count_as_model_failure(example):
     builder.write(root / RECORDS / "summary.json", summary)
     reseal(root)
     assert check_calibration_summary(root, RECORDS + "/summary.json")["valid_attempts"] == 1
-    with pytest.raises(ContractError, match="尚未完成"):
+    with pytest.raises(ContractError, match="has not completed"):
         check_dataset(root)
 
 

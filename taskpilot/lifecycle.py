@@ -68,18 +68,18 @@ def check_transition(before: TaskState, after: TaskState) -> None:
         TaskState.INFRA_ERROR: {TaskState.GENERATED, TaskState.VALIDATED, TaskState.ADMITTED, TaskState.DISCARDED},
     }
     if after not in allowed.get(before, set()):
-        raise ContractError(f"非法任务状态迁移：{before} → {after}；修订必须创建新 revision")
+        raise ContractError(f"Invalid task state transition: {before} → {after}. A revision requires a new revision record")
 
 
 def admission_target(iteration: int, success_counts=None) -> str | tuple[int, ...]:
     """Resolve a frozen explicit success-count policy or the historical round rule."""
     if type(iteration) is not int or not 1 <= iteration <= 5:
-        raise ContractError("iteration 必须为 1–5")
+        raise ContractError("iteration must be between 1 and 5")
     if success_counts is not None:
         if (not isinstance(success_counts, (list, tuple)) or not success_counts
                 or any(type(value) is not int or value <= 0 for value in success_counts)
                 or len(set(success_counts)) != len(success_counts)):
-            raise ContractError("admission.success_counts 必须是非空、不重复的正整数列表")
+            raise ContractError("admission.success_counts must be a nonempty list of distinct positive integers")
         return tuple(sorted(success_counts))
     return "exact_half" if iteration <= 4 else "positive_up_to_half"
 
@@ -87,26 +87,26 @@ def admission_target(iteration: int, success_counts=None) -> str | tuple[int, ..
 def admission_success_counts(n: int, target) -> list[int]:
     """Single source for calibration, refinement feedback and publication checks."""
     if type(n) is not int or n <= 0:
-        raise ContractError("无效校准 N")
+        raise ContractError("Invalid calibration N")
     if isinstance(target, tuple):
         counts = admission_target(1, target)
         if any(value > n for value in counts):
-            raise ContractError("admission.success_counts 不能超过校准 N")
+            raise ContractError("admission.success_counts cannot exceed calibration N")
         return list(counts)
     if target == "exact_half" and not n % 2:
         return [n // 2]
     if target == "positive_up_to_half":
         return list(range(1, n // 2 + 1))
-    raise ContractError("无效录取目标／N")
+    raise ContractError("Invalid admission target or N")
 
 
 def admission_minimum(n: int, target, minimum: int | None) -> int | None:
     accepted = admission_success_counts(n, target)
     if minimum is not None:
         if type(minimum) is not int or not 0 <= minimum <= n:
-            raise ContractError("admission.min_final_successes 必须是 0–N 内的整数")
+            raise ContractError("admission.min_final_successes must be an integer from 0 through N")
         if not any(count >= minimum for count in accepted):
-            raise ContractError("admission.min_final_successes 与总成功次数目标不可同时满足")
+            raise ContractError("admission.min_final_successes and the total success target cannot both be satisfied")
     return minimum
 
 
@@ -120,14 +120,14 @@ def admission_decision(n: int, valid: int, successes: int, target, *,
                        final_successes: int | None = None, min_final_successes: int | None = None,
                        require_final_majority: bool = False) -> str:
     if any(type(value) is not int for value in (n, valid, successes)) or not 0 <= successes <= valid <= n or n <= 0:
-        raise ContractError("无效校准计数")
+        raise ContractError("Invalid calibration counts")
     accepted = admission_success_counts(n, target)
     minimum = required_final_successes(successes, admission_minimum(n, target, min_final_successes),
                                        require_final_majority)
     if final_successes is not None and (type(final_successes) is not int or not 0 <= final_successes <= successes):
-        raise ContractError("无效 final_successes 计数")
+        raise ContractError("Invalid final_successes count")
     if minimum is not None and final_successes is None:
-        raise ContractError("min_final_successes / require_final_majority 策略必须提供 final_successes")
+        raise ContractError("min_final_successes and require_final_majority policies require final_successes")
     if valid < n:
         return "incomplete"
     return ("admitted" if successes in accepted and (minimum is None or final_successes >= minimum)
@@ -142,9 +142,9 @@ def calibration_metric(admission: dict) -> str:
     """Missing policy fields retain the meaning of frozen historical runs."""
     metric = admission.get('success_metric', PATCH_SUCCESS_METRIC)
     if metric not in (PATCH_SUCCESS_METRIC, RL_SUCCESS_METRIC):
-        raise ContractError('admission.success_metric 必须为 non_truncated 或 graded_patch')
+        raise ContractError('admission.success_metric must be non_truncated or graded_patch')
     if admission.get('require_final_majority') and metric != PATCH_SUCCESS_METRIC:
-        raise ContractError('admission.require_final_majority 必须使用 graded_patch')
+        raise ContractError('admission.require_final_majority requires graded_patch')
     return metric
 
 

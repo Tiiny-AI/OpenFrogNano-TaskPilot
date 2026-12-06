@@ -240,7 +240,7 @@ def test_strict_majority_round_and_readback_with_refine_disabled(round_setup, to
     assert difficulty_band(summary, config) == ('target' if admitted else 'too_easy' if total > 5 else None)
     summary['admission'] = 'refinement_required' if admitted else 'admitted'
     (bundle/path).write_bytes(encoded(summary))
-    with pytest.raises(ContractError, match='校准录取决定'):
+    with pytest.raises(ContractError, match='calibration admission decision'):
         check_calibration_summary(bundle, path)
 
 
@@ -344,12 +344,12 @@ def test_actual_dataset_recounts_final_successes_after_resealing_all_hashes(exam
     builder.write(passing, attempt)
     seal_dataset(root)
     # With every hash repaired, rejection must come from independent recounting.
-    with pytest.raises(ContractError, match='校准|success'):
+    with pytest.raises(ContractError, match='calibration|success'):
         check_dataset(root)
     # Even truthful new counts cannot publish a forged admitted decision.
     summary = read(summary_path)
     summary.update(final_successes=0, truncated_successes=1)
     builder.write(summary_path, summary)
     seal_dataset(root)
-    with pytest.raises(ContractError, match='校准|录取'):
+    with pytest.raises(ContractError, match='calibration|admission'):
         check_dataset(root)

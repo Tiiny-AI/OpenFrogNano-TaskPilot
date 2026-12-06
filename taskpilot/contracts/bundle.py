@@ -13,13 +13,13 @@ def _unique_object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ContractError(f"JSON 包含重复键：{key}")
+            raise ContractError(f"Duplicate JSON key: {key}")
         result[key] = value
     return result
 
 
 def _reject_constant(value):
-    raise ContractError(f"JSON 不接受非有限数值：{value}")
+    raise ContractError(f"Non-finite JSON number: {value}")
 
 
 def parse_json(text: str):
@@ -31,20 +31,20 @@ def read_json_file(path: Path) -> tuple[dict, str]:
         raw = path.read_bytes()
         data = parse_json(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
-        raise ContractError(f"无法读取 JSON {path}：{exc}") from exc
+        raise ContractError(f"Cannot read JSON {path}: {exc}") from exc
     return data, hashlib.sha256(raw).hexdigest()
 
 
 def _file(root: Path, relative: str) -> Path:
-    _shape(relative, RELATIVE, "引用路径")
+    _shape(relative, RELATIVE, "Reference path")
     if str(PurePosixPath(relative)) != relative:
-        raise ContractError(f"引用路径不规范：{relative}")
+        raise ContractError(f"Noncanonical reference path: {relative}")
     try:
         resolved = (root / relative).resolve(strict=True)
     except (OSError, RuntimeError, ValueError) as exc:
-        raise ContractError(f"引用文件不可用：{relative}：{exc}") from exc
+        raise ContractError(f"Referenced file unavailable: {relative}: {exc}") from exc
     if not resolved.is_relative_to(root) or not resolved.is_file():
-        raise ContractError(f"引用必须为 bundle 内文件：{relative}")
+        raise ContractError(f"Reference must point to a file inside the bundle: {relative}")
     return resolved
 
 
@@ -56,15 +56,15 @@ def _artifact(root: Path, reference: dict) -> Path:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
     except OSError as exc:
-        raise ContractError(f"无法校验资源文件：{reference['path']}：{exc}") from exc
+        raise ContractError(f"Cannot verify resource file {reference['path']}: {exc}") from exc
     if digest.hexdigest() != reference["sha256"]:
-        raise ContractError(f"SHA-256 不匹配：{reference['path']}")
+        raise ContractError(f"SHA-256 mismatch: {reference['path']}")
     return path
 
 
 def _same(actual, expected, location):
     if actual != expected:
-        raise ContractError(f"{location} 身份／引用不一致")
+        raise ContractError(f"{location} identity or reference mismatch")
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ def load_task_package(bundle_root: Path, task_path: str) -> TaskPackage:
     env_id = (environment["environment_id"], environment["revision"])
     _same(env_id, (env_ref["environment_id"], env_ref["revision"]), "environment")
     if str(PurePosixPath(environment["cwd"])) != environment["cwd"]:
-        raise ContractError("environment.cwd 不是规范绝对路径")
+        raise ContractError("environment.cwd must be a canonical absolute path")
     identities = [("environment", *env_id, env_digest)]
     resources = {}
     for kind, field in (("gold", "gold_patch_ref"), ("grading", "grading_ref"), ("provenance", "provenance_ref")):
@@ -121,7 +121,7 @@ def load_task_package(bundle_root: Path, task_path: str) -> TaskPackage:
         except ValueError as exc:
             raise ContractError(str(exc)) from exc
     elif not set(grading['p2p_tests']) <= set(inventory['tests']):
-        raise ContractError('grading 的 P2P 不属于环境已有测试清单')
+        raise ContractError('Grading P2P tests must belong to the existing environment test inventory')
     _artifact(root, gold["patch"])
     _artifact(root, grading["hidden_test_patch"])
     for record in provenance["records"]:
@@ -134,24 +134,24 @@ def check_bundle(bundle_root: Path) -> list[TaskPackage]:
     root = bundle_root.resolve()
     task_directory = root / "tasks"
     if not task_directory.is_dir():
-        raise ContractError("bundle 缺少 tasks 目录")
+        raise ContractError("Bundle is missing the tasks directory")
     # Also confine the discovery directory, not only individual references.
     if not task_directory.resolve().is_relative_to(root):
-        raise ContractError("tasks 目录不能指向 bundle 外部")
+        raise ContractError("The tasks directory must resolve inside the bundle")
     files = sorted(task_directory.rglob("*.json"))
     if not files:
-        raise ContractError("bundle 没有任务清单")
+        raise ContractError("Bundle contains no task manifests")
     tasks, identities, packages = set(), {}, []
     for path in files:
         package = load_task_package(root, path.relative_to(root).as_posix())
         identity = (package.task["task_id"], package.task["revision"])
         if identity in tasks:
-            raise ContractError(f"重复任务 revision：{identity}")
+            raise ContractError(f"Duplicate task revision: {identity}")
         tasks.add(identity)
         for kind, resource_id, revision, digest in package.identities:
             key = (kind, resource_id, revision)
             if key in identities and identities[key] != digest:
-                raise ContractError(f"同一资源身份对应不同内容：{key}")
+                raise ContractError(f"Conflicting content for resource identity: {key}")
             identities[key] = digest
         packages.append(package)
     return packages

@@ -135,9 +135,9 @@ def serve(config, output, stop, *, poll_seconds=1):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, required=True, help='固定完整 run-config JSON；只取 solver 布局，不生成任务')
-    parser.add_argument('--output', type=Path, required=True, help='独立、尚不存在的 solver 部署目录；不能复用 run 目录')
-    parser.add_argument('--dry-run', action='store_true', help='只验证本地配置，不创建目录或连接 Ray/HTTP')
+    parser.add_argument('--config', type=Path, required=True, help='Frozen complete run-config JSON. Use only the solver layout and do not generate tasks')
+    parser.add_argument('--output', type=Path, required=True, help='New solver deployment directory, separate from the run directory')
+    parser.add_argument('--dry-run', action='store_true', help='Validate local configuration without creating a directory or connecting to Ray or HTTP')
     args = parser.parse_args(argv)
     try:
         from taskpilot.contracts.bundle import read_json_file

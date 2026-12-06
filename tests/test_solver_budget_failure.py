@@ -94,7 +94,7 @@ def test_full_calibration_counts_a_budget_ended_passing_patch_as_success(case, r
     assert check_calibration_summary(root, path) == summary
     # A stale strict count cannot silently pass the updated publication check.
     save(root/path, dict(summary, successes=0, admission='admitted'))
-    with pytest.raises(ContractError, match='校准汇总计数'):
+    with pytest.raises(ContractError, match='calibration summary counts'):
         check_calibration_summary(root, path)
 
 

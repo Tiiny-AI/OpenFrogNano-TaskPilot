@@ -28,15 +28,15 @@ from taskpilot.config import teacher_episode_limit, refinement_enabled, refineme
 from taskpilot.generation.admission import TeacherAdmission
 
 
-# 启动期准入 ramp：窗口不按 max_inflight_tasks 一次性打开，而是从 RAMP_INITIAL_TASKS 起步、
-# 按 tick 逐步加宽，且每次填充分批发射。它限制开局准入的突发量，不改变稳态 W。
+# Start the admission window at RAMP_INITIAL_TASKS and widen it in batches on each tick.
+# This limits startup bursts while leaving the steady-state window at W.
 #
-# 加宽规则：每个 tick 固定增加 RAMP_STEP_TASKS；有教师生成故障时增加更小的步长。
-# 窗口单调加宽到 W，不回退——ramp 只削平开局并发峰值，容量上限由 W 决定。
-# 教师 episode 的稳态并发另由 G 限制；ramp 不负责探测 GLM 的容量拐点。
-# 信号本身有约 100~600 秒延迟（要等首个生成调用返回或超时），tick 取同一量级，故实际是
-# "本 tick 观测到多少"而非严格同刻。窗口一旦到 W，等待恢复为无限期、逻辑与从前完全一致。
-# 把 RAMP_INITIAL_TASKS 设为不小于 max_inflight_tasks 即可整体关闭 ramp。
+# Increase the window by RAMP_STEP_TASKS per tick, using a smaller increment after teacher failures.
+# The window grows monotonically to W.
+# G independently limits concurrent teacher episodes. The ramp does not estimate model capacity.
+# A generation call may take 100 to 600 seconds to finish or time out, so failures can arrive a tick later.
+# Use failures observed in the current tick. At W, wait indefinitely for chain completions.
+# Set RAMP_INITIAL_TASKS to at least max_inflight_tasks to disable the ramp.
 RAMP_INITIAL_TASKS = 30
 RAMP_TICK_SECONDS = 300.0
 RAMP_BATCH_TASKS = 1
@@ -46,25 +46,13 @@ RAMP_SLOW_STEP_TASKS = 10
 
 
 def ramp_target(target, maximum, overloads):
-    """按一次 tick 的观测给出下一个准入门槛。
-
-    每五分钟最多增加 30 条；有教师生成故障时增加 10 条。窗口单调加宽到 W、不回退，
-    因为 ramp 削平的只是开局的并发峰值，容量由 W 决定。回退的代价（每次误判都真的
-    损失链）高于它买到的收敛，故不做。
-    """
+    """Compute the next admission window from failures observed during this tick. The window grows toward W by 30, or by 10 after a teacher failure."""
     step = RAMP_SLOW_STEP_TASKS if overloads else RAMP_STEP_TASKS
     return min(maximum, target + step)
 
 
 def teacher_overload(outcome):
-    """该链是否死在教师生成调用进行之中。
-
-    `chain()` 会把失败发生时的阶段写进 `error['phase']`。生成与质量教师共用 G，
-    它们的基础设施故障都作为慢爬升信号；源检查、验证、校准不计入。
-    慢爬升不包含 Docker 健康／进展门禁，不能保证持续冷镜像负载安全。
-    按阶段而非错误类型判别，是为了让**没见过的**教师侧故障也照样计数——错误码白名单会
-    朝不安全的方向失败：漏掉一种故障模式就再也不会减速。
-    """
+    """Return whether a chain failed during a teacher call. Generation and review share G. Use the recorded phase to count previously unseen infrastructure errors, while excluding source checks, validation and calibration."""
     error = outcome.get('error') or {}
     return error.get('kind') == 'infra_error' and error.get('phase') in {
         'generation', 'pre_review', 'post_review', 'refinement_check', 'quality_repair',
@@ -192,7 +180,7 @@ def repair_allowed_after_close(closed, stopped, config):
 
 async def run(generation_path, run_path=None, output=None, *, runtime=None, transport=send, validator=None, calibrator=None, images=None,
               stop_event=None, admission_event=None):
-    # 整轮编排：复核冻结输入 -> 冻结公共上下文 -> 创建共享 runtime -> 按在途窗口跑链 -> 落 summary。
+    # Verify frozen inputs, freeze the shared context, start the runtime, process chains within W and write the round summary.
     direct = isinstance(generation_path, dict)
     if direct:
         from taskpilot.config import check_run_inputs
@@ -222,16 +210,16 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
     else:
         prepared = read_json_file(output / 'prepared.json')[0]
         options, options_sha = read_json_file(output / 'round-options.json')
-    # prepare-only 已冻结两份配置和抽样选项；派发任何外部工作之前复核哈希，
-    # 拒绝预分配之后被改动过的 run 目录。
+    # Recheck the prepared configurations and sampling options before dispatching external work.
+    # Reject changes made to the run directory after preparation.
     if not direct and (prepared.get('prepared_version') != 2
             or prepared['generation_sha256'] != hashlib.sha256(encoded(generation)).hexdigest()
             or prepared['run_sha256'] != hashlib.sha256(encoded(config)).hexdigest()
             or prepared['options_sha256'] != options_sha or options['source_ref'] != pool['source_ref']):
         raise ContractError('Prepared round inputs changed')
-    # 启动标记：run.sh 之后据此拒绝同一目录重复启动（本管线没有自动恢复）。
+    # The start marker prevents run.sh from starting the same directory again. The pipeline has no automatic resume.
     write(output, 'started.json', encoded(dict(started_unix=time.time())))
-    # 公共校准上下文整轮只冻结一次，各 revision 只保存引用，不复制内容。
+    # Freeze one calibration context per round. Each revision stores a reference to it.
     context = await run_blocking(freeze_context, output.parent if direct else output,
         config_path if direct else output / 'run-config.json', checked_config=config, shared_config=direct)
     proposer_context = await run_blocking(guidance.freeze, config['generation'], output.parent if direct else output,
@@ -247,9 +235,9 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
         if digest != seed_ref['sha256']:
             raise ContractError('Seed bank digest mismatch')
         seed_bank = seeds.validate_bank(bank)
-    # 抽样序列由 prepare 时固定的 seed 决定，每次抽签都记入 selection.json，可复现核对。
+    # The preparation seed determines the draw sequence. Archive each draw in selection.json for reproducibility.
     rng = random.Random(options['selection_seed'])
-    # 测试可注入 runtime；只有本函数自己创建的才由本函数关闭。
+    # Tests can inject a runtime. Close only the runtime created here.
     owns_runtime = runtime is None
     runtime = runtime if runtime is not None else make_runtime(config, output)
     selected, curriculum, surplus, outcomes, draws, events, fatal = [], [], [], [], [], [], []
@@ -260,20 +248,20 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
     ramp = dict(initial=RAMP_INITIAL_TASKS, tick_seconds=RAMP_TICK_SECONDS, batch=RAMP_BATCH_TASKS,
         batch_seconds=RAMP_BATCH_SECONDS, step=RAMP_STEP_TASKS, slow_step=RAMP_SLOW_STEP_TASKS)
     ramp.update(config.get('ramp', {}))
-    # 整轮共享的源 P2P 检查缓存：同源并发请求合并，每个环境只真正检查一次。
+    # Share source P2P checks across the round and coalesce concurrent checks for the same environment.
     source_checks = SourceChecks(output / 'source-checks', generation['generation']['hermes_endpoint'],
         dict(timeout_s=config['validation']['timeout_seconds'], cpus=generation['author_environment']['cpus'],
              memory_mb=generation['author_environment']['memory_mib']))
     start = time.monotonic()
     teacher = TeacherAdmission(teacher_episode_limit(config['execution']), events, started=start)
-    # closed 表示入口已关闭：不再取新链，但在途链要跑完当前 revision 才收尾。
+    # Closing admission stops new chains and lets in-flight revisions finish.
     closed, window_peak = False, 0
 
     def on_rollout():
         counters['rollouts_dispatched'] += 1
 
     async def measure(stage, tid, revision, call):
-        # call这个函数的wrapper，累计调用次数、记录阶段峰值和起止事件
+        # Wrap the call to track counts, stage concurrency peaks, and start and finish events.
         if stage in {'initial', 'refinement', 'quality_repair'}:
             counters[{'initial': 'initial_calls', 'refinement': 'refinement_calls', 'quality_repair': 'quality_repair_calls'}[stage]] += 1
         elif stage in {'pre_review', 'post_review', 'refinement_check'}:
@@ -339,19 +327,19 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
         return await runner.run()
 
     async def chain(item, sampling_record):
-        # 完成一道题目的生成、验证、校准和改进的完整流程
+        # Generate, validate, calibrate and, when enabled, refine one task.
         tid, chain_folder = item['task_id'], Path(item['folder'])
         revisions, accepted, error = [], None, None
         design_record = None
         state = 'discarded'
-        # 失败发生时所处的阶段；只有 generation 计入 ramp，见 teacher_overload()。
+        # Record the failure phase for teacher_overload() to determine whether to slow the ramp.
         phase = 'source_check'
         try:
             env_ref = sampling_record['environment_ref']
             if env_ref is None:
                 raise ContractError('Selected source environment is invalid: ' + sampling_record['preparation_error'])
             environment = read_json_file(_artifact(pool_path.parent, env_ref))[0]
-            # 镜像整链持有：跨验证、N 条 rollout 和 refine 都不释放，链结束前才归还。
+            # Hold the image across validation, all N rollouts and refinement. Release it at the end of the chain.
             await images.retain(tid, environment['image_ref'])
             inventory = read_json_file(_artifact(pool_path.parent, environment['existing_tests']))[0]
             check_ref = await measure('source_check', tid, 1, lambda: source_checks.ensure(environment, inventory))
@@ -575,7 +563,7 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                         raise ContractError('Seed novelty violation: ' + violation)
                 previous_statement = package.task['problem_statement']
                 difficulty_round += 1
-        # 异常分类：源检查保留结构化原因；契约/解析类算无效题目；其余算基础设施故障。
+        # Preserve structured source-check errors. Treat contract and parsing errors as invalid tasks and other errors as infrastructure failures.
         except SourceCheckFailure as exc:
             error = exc.error
         except data_pipeline.StageFailure as exc:
@@ -611,11 +599,11 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
 
     initial_used = 0
     try:
-        # 共享 runtime 在这里启动：拉起引擎并逐一等就绪，是冷启动最慢的一步。
+        # Start the shared engines and wait for each to become ready. This dominates cold-start time.
         if owns_runtime:
             await run_blocking(runtime.start)
         startup_seconds = time.monotonic() - start
-        # 准入门槛 target 从窄处开、逐步加宽到 W；W 本身很小时 ramp 自动失效。
+        # Grow the admission target toward W. A small W can fit entirely in the initial window.
         maximum = config['execution']['max_inflight_tasks']
         target = min(ramp['initial'], maximum)
         overloads, last_adjust = 0, time.monotonic()
@@ -624,13 +612,13 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                 closed = True
             if admission_event is not None and admission_event.is_set():
                 closed = True
-            # 取名额：在发起任何生成请求或创建容器之前就分配 task_id 并写 selection.json，
-            # 不允许先建 future 再在内部等信号量。
+            # Reserve the slot, assign the task ID and write selection.json before generating or creating containers.
+            # Avoid creating futures that would wait for admission inside their handlers.
             while (not closed and len(active) < target
                    and not (stop_event is not None and stop_event.is_set())
                    and not (admission_event is not None and admission_event.is_set())):
-                # 分批填充，批间让出事件循环并留出间隔，避免把整窗请求瞬间砸向后端。
-                # 单个空位立即回填；多个空位也按批间隔补入，避免完成突发引起新一轮冷准备突发。
+                # Space out admission batches so the backend does not receive an entire window at once.
+                # Refill a single open slot immediately. Space out multiple replacements after a burst of completions.
                 for _ in range(ramp['batch']):
                     if (closed or len(active) >= target
                             or stop_event is not None and stop_event.is_set()
@@ -655,8 +643,8 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                 await asyncio.sleep(ramp['batch_seconds'])
             if not active:
                 break
-            # 只等最先完成的链；一条链从取得名额到写完终态独占一个名额，阶段转换不释放。
-            # ramp 未完成时按时限醒来以便加宽窗口；到 W 之后恢复为无限期等待，与从前一致。
+            # Wait for the first completed chain. Each chain holds its slot through all stages until its terminal record is written.
+            # During ramp-up, wake periodically to widen the window. At W, wait for a completion without a tick timeout.
             timeout = None if target >= maximum else max(1.0, ramp['tick_seconds'] - (time.monotonic() - last_adjust))
             done, _ = await asyncio.wait(active.values(), return_when=asyncio.FIRST_COMPLETED, timeout=timeout)
             for tid, future in list(active.items()):
@@ -665,10 +653,10 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                 try:
                     outcome, accepted = future.result()
                     outcomes.append(outcome)
-                    # 计入 ramp：只有死在教师生成调用进行之中的链才算。
+                    # Only a failure during a teacher generation call counts toward slowing the ramp.
                     if teacher_overload(outcome):
                         overloads += 1
-                    # 录取按不同 task_id 计 T；提交第 T 个后立即关闭入口，名额之外的记为 surplus。
+                    # Count distinct admitted task IDs toward T. Close admission at T and mark additional eligible tasks as surplus.
                     if accepted is not None:
                         key = tuple(outcome['data_pipeline']['fingerprint'])
                         duplicate = key in selected_fingerprints
@@ -687,7 +675,7 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                         else:
                             surplus.append(accepted)
                 except Exception as exc:
-                    # 终态写入失败是致命的：关闭入口、排空在途链，且不重放任何外部工作。
+                    # A terminal write failure closes admission and drains active chains without replaying external work.
                     fatal.append(f'{tid}: {type(exc).__name__}: {exc}'); closed = True
                 except asyncio.CancelledError:
                     fatal.append(f'{tid}: rollout chain cancelled'); closed = True
@@ -695,14 +683,14 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
                 logging.getLogger(__name__).info('task=%s selected=%d/%d active=%d closed=%s failures=%d',
                     tid, len(selected), config['admission']['target_task_count'], len(active), closed, len(fatal))
                 events.append(dict(stage='window', event='released', task_id=tid, inflight=len(active)))
-            # 按 tick 线性加宽窗口：无教师故障 +30，有故障 +10，均受 W 限制。
+            # Increase the window on each tick, bounded by W, with default increments of 30 or 10 after teacher failures.
             if target < maximum and time.monotonic() - last_adjust >= ramp['tick_seconds']:
                 observed, last_adjust = overloads, time.monotonic()
                 overloads = 0
                 target = min(maximum, target + (ramp['slow_step'] if observed else ramp['step']))
                 events.append(dict(stage='ramp', event='adjust', target=target, overloads=observed,
                                    inflight=len(active), elapsed_seconds=last_adjust-start))
-        # 三种结束原因：录取达到 T、初始链预算耗尽、或终态持久化失败。
+        # Report whether the round reached T, stopped by operator request or failed to persist a terminal record.
         target_met = len(selected) == config['admission']['target_task_count'] and not fatal
         stop = 'target_reached' if target_met else 'terminal_persistence_failure' if fatal else 'operator_stopped'
         summary = dict(run_id=config['run_id'], scope='phase4_taskpilot_round', target_task_count=config['admission']['target_task_count'],
@@ -720,15 +708,15 @@ async def run(generation_path, run_path=None, output=None, *, runtime=None, tran
             source_preflight=source_checks.summary(),
             teacher_admission=teacher.summary(),
             automatic_retries=0, automatic_fault_investigations=0)
-        # summary 是本轮唯一的整轮记录（automatic_retries/fault_investigations 恒为 0 是设计约定）；
-        # published=False——发布属于阶段五，不在本函数内。
+        # Keep one summary per round. By design, automatic_retries and fault_investigations are zero.
+        # Publication is separate from this round, so published remains false.
         summary['data_pipeline'] = dict(mode='issue_first', selected_count=len(selected))
         write(output, 'summary.json', encoded(summary))
         if fatal:
             raise ContractError('Terminal persistence failed; no external work replayed')
         return summary
     finally:
-        # 无论正常收尾、异常还是被中断，都先落阶段指标，再关闭本轮创建的 runtime。
+        # Write stage metrics before closing the owned runtime, including on error or interruption.
         try:
             if active:
                 for future in active.values():

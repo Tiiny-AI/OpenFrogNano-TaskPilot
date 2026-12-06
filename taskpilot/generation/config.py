@@ -49,19 +49,19 @@ def load_config(path):
         refs.append(config['environment_ref'])
     for ref in refs:
         if hashlib.sha256(Path(ref["path"]).read_bytes()).hexdigest() != ref["sha256"]:
-            raise ContractError("生成输入摘要不匹配")
+            raise ContractError("Generation input digest mismatch")
     environment = inventory = None
     if 'environment_ref' in config:
         environment = read_json_file(Path(config['environment_ref']['path']))[0]
         validate_document('environment', environment)
         inventory_path = Path(config['environment_ref']['path']).parent.parent / environment['existing_tests']['path']
         if hashlib.sha256(inventory_path.read_bytes()).hexdigest() != environment['existing_tests']['sha256']:
-            raise ContractError('P2P 库存摘要不匹配')
+            raise ContractError('P2P inventory digest mismatch')
         inventory = read_json_file(inventory_path)[0]
         validate_document('existing-tests', inventory)
     prompt = read_json_file(Path(config["generation"]["prompt_ref"]["path"]))[0]
     if set(prompt) != {"prompt_version", "system", "user_template"} or any(not isinstance(v, str) or not v.strip() for v in prompt.values()):
-        raise ContractError("初始 prompt 包格式错误")
+        raise ContractError("Invalid initial prompt package")
     return config, environment, inventory, prompt
 
 
@@ -77,11 +77,11 @@ def load_round_inputs(generation_path, run_path):
     matching_teacher(generation['generation'], config['generation'])
     check_run_inputs(config)
     if generation['run_id'] != config['run_id']:
-        raise ContractError('生成与校准必须属于同一个 run_id')
+        raise ContractError('Generation and calibration must use the same run_id')
     if generation['execution']['max_inflight_tasks'] != config['execution']['max_inflight_tasks']:
-        raise ContractError('两份配置必须使用同一个端到端 W')
+        raise ContractError('Both configurations must specify the same end-to-end window W')
     if teacher_episode_limit(generation['execution']) != teacher_episode_limit(config['execution']):
-        raise ContractError('两份配置必须使用同一个教师 episode 上限 G')
+        raise ContractError('Both configurations must specify the same teacher episode limit G')
     if generation['validation']['endpoint'] != config['execution']['grading_endpoint']:
-        raise ContractError('验证与 policy 评分必须使用同一个 grader')
+        raise ContractError('Validation and policy grading must use the same grader')
     return generation, config

@@ -24,7 +24,7 @@ def test_removed_round_limits_are_rejected_in_generation_config(author, tmp_path
     config = json.loads(path.read_text())
     config.setdefault('limits', {})[field] = 1
     path.write_text(json.dumps(config))
-    with pytest.raises(ContractError, match='未知字段'):
+    with pytest.raises(ContractError, match='(?i)unknown field'):
         load_config(path)
 
 

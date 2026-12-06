@@ -1,5 +1,5 @@
-# 运行配置草稿；缺失字段由 check-run-config 列出，--ready 拒绝缺失参数。
-# 未填写的数值不是 0，也不会采用服务的隐式默认值。
+# Draft run configuration. check-run-config lists missing fields and --ready requires a complete configuration.
+# An unset value is unknown. It does not imply zero or inherit a service default.
 config_version = 2
 run_id = "review-draft"
 
@@ -11,42 +11,43 @@ run_id = "review-draft"
 model_name = "glm5.3 flash"
 endpoint = "http://127.0.0.1:8000/v1/chat/completions"
 request_model = "default"
-# deployment_version、credential_env 可省略，表示明确未知／未配置（JSON null）。
-# credential_env 只写环境变量名；不写凭据值。
-# max_tokens、timeout_seconds 待定；max_context_tokens 可选，设置后启用 Hermes 标准 Chat Completions 压缩。
+# Omit deployment_version or credential_env to record an unknown or unconfigured value as JSON null.
+# Set credential_env to the environment variable name. Keep its value outside this file.
+# Set max_tokens and timeout_seconds. Optional max_context_tokens enables Hermes Chat Completions context compression.
 [generation.sampling]
-# temperature、top_p、top_k 待定。
+# Set temperature, top_p and top_k.
 
 [validation]
-# timeout_seconds 待定。
-# 生成、验证、校准和评分均单次执行；基础设施故障记录后终止该题目链。
+# Set timeout_seconds.
+# Each generation, validation, calibration and grading operation runs once. An infrastructure error ends the affected chain.
 
 [calibration]
-# seeds 需要恰好 N 个不同整数。
+# Provide exactly N distinct integer seeds.
 N = 8
 seeds = [42, 43, 44, 45, 46, 47, 48, 49]
 [calibration.sampling]
 [calibration.budget]
-# max_context_tokens、max_tokens_per_turn、max_turns、max_time_seconds 待定。
+# Set max_context_tokens, max_tokens_per_turn, max_turns and max_time_seconds.
 
 [admission]
 success_metric = "graded_patch"
-# 补丁评分通过即计入 P，正常 final 且过测计入 F。严格多数要求 2F > P。
+# P counts passing patches and F counts passing attempts that finish normally. A strict majority requires 2F > P.
 require_final_majority = true
 success_counts = [2, 3, 4, 5]
 iteration = 1
 target_task_count = 300
-# 用户确定 T=300 个不同 task_id；初始环境从 selected 全池有放回随机抽样，不做内容去重。
+# T is 300 distinct task IDs. Draw initial environments from the selected pool with replacement, without deduplicating their content.
 
 [refinement]
 enabled = false
-# 默认停用难度调整；有效 C=1，不读取 refinement prompt。设 true 可重新启用。
+# Difficulty refinement defaults to disabled with an effective C of 1. Set enabled to true to load the refinement prompt.
 max_revisions = 4
-# C=4 包括 r1；最多三次 refine，每条链最多 32 条实际 rollout。
+# C=4 includes r1 and allows up to three refinements and 32 rollouts per chain.
 
-# 以下反馈仅适用于 issue_first 新运行；与 refinement.enabled 独立。
-# [solver_feedback]
-# enabled = true
+# Solver feedback applies to new issue_first rounds independently of refinement.enabled.
+[solver_feedback]
+enabled = true
+# Without tokenizer_path, token_budget limits the UTF-8 byte size of the entire JSON file.
 # tokenizer_path = "/absolute/path/to/teacher-tokenizer"
 # pool_per_band = 50
 # display_per_band = 3
@@ -58,15 +59,15 @@ max_revisions = 4
 [execution]
 hermes_endpoint = "http://127.0.0.1:18778"
 solver_endpoint = "http://127.0.0.1:18818"
-# solver_endpoint 的共享 router 由运行时启动；grader 必须绑定本 run 的具体 bundle 根。
-# grading_endpoint 待本轮配置并实时核对。
-# max_inflight_tasks = W：端到端在途任务链上限，数值待本轮选择。
+# The runtime starts the shared router at solver_endpoint. Bind the grader to this run's bundle root.
+# Set grading_endpoint for the deployment and verify the endpoint before use.
+# Set W (max_inflight_tasks) to the maximum number of concurrent end-to-end task chains.
 [execution.resources]
 rollout_resource_name = "GPU"
-# cpus_per_environment 由本次部署配置。
+# Set cpus_per_environment for the deployment.
 
 [author_environment]
-# 允许类别、新隐藏测试文件名模式、CPU/内存和工具超时。
+# Configure allowed categories, hidden test file names, CPU, memory and tool timeouts.
 
 [data_pipeline]
 schema_version = 1

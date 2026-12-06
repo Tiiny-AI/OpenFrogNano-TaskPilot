@@ -1,4 +1,4 @@
-# 阶段三独立配置模板；替换输入路径、SHA、run_id 和允许实现目录后检查。
+# Standalone generation template. Set the input paths, SHA-256 digests, run_id and permitted implementation directories before validation.
 config_version = 2
 run_id = "replace-with-new-run"
 target_validated_tasks = 1
@@ -37,5 +37,5 @@ timeout_seconds = 600
 cpus = 2
 memory_mb = 4096
 [execution]
-# W 覆盖生成到验证终态；以下为可修改的模板示例，不是生产默认值。
+# W limits concurrent chains from generation through validation. The values below are editable examples.
 max_inflight_tasks = 1

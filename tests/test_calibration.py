@@ -221,9 +221,9 @@ def test_calibration_is_single_use_and_never_replays_calls(case):
     result = asyncio.run(runner.run())
     assert (result["N"], result["valid_attempts"], result["successes"], result["admission"]) == (2, 2, 1, "admitted")
     assert [r.seed for r in solver.calls] == [101, 102]
-    with pytest.raises(ContractError, match="不支持再次执行"):
+    with pytest.raises(ContractError, match="Create a new run to calibrate again"):
         asyncio.run(runner.run())
-    with pytest.raises(ContractError, match="不支持再次执行"):
+    with pytest.raises(ContractError, match="Create a new run to calibrate again"):
         run(root, config, solver, grader)
     assert len(solver.calls) == len(grader.calls) == 2
     assert not list(root.rglob("binding.json")) and not list(root.rglob("progress.json"))
@@ -428,7 +428,7 @@ def test_freeze_context_copies_config_and_rejects_input_changes(case):
     changed = deepcopy(config)
     changed["run_id"] = "different"
     save(original, changed)
-    with pytest.raises(ContractError, match="冻结文件"):
+    with pytest.raises(ContractError, match="Frozen file"):
         freeze_context(root, original)
 
 
@@ -464,7 +464,7 @@ def test_freeze_context_rejects_config_changed_after_round_check(case):
     changed = deepcopy(config)
     changed["run_id"] = "different"
     save(original, changed)
-    with pytest.raises(ContractError, match="整轮已检查配置"):
+    with pytest.raises(ContractError, match="validated round configuration"):
         freeze_context(root, original, checked_config=checked.config)
 
 

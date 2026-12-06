@@ -481,7 +481,7 @@ def test_scoped_grader_loads_complete_audit_resources(quality_bundle, tmp_path):
 @pytest.mark.parametrize('source', [b'def test_case():\n    assert True\n', b'def test_case():\n    assert True',
                                    b'def test_case():\r\n    assert True\r\n', b'def test_case():\r    assert True\r'])
 @pytest.mark.parametrize('path', ['tests/test_taskpilot_quality_case.py',
-    'unit tests/子目录/test_taskpilot_quality_case.py', 'unit tests/test_taskpilot_quality_"case".py'])
+    'unit tests/subdirectory-é/test_taskpilot_quality_case.py', 'unit tests/test_taskpilot_quality_"case".py'])
 def test_counterexample_addition_patch_preserves_source_bytes(tmp_path, source, path):
     git(tmp_path,'init','-q')
     counter = dict(test_file=path)

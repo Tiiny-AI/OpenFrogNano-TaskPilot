@@ -25,7 +25,7 @@ def prepare_environment(dataset, instance_id, output, run_id):
     manifest = json.loads(manifest_path.read_text())
     matches = [r for r in manifest["tasks"] if r["instance_id"] == instance_id]
     if len(matches) != 1 or manifest["selection_status"] != "selected":
-        raise ContractError("环境必须唯一地来自 selected 集合")
+        raise ContractError("Environment must match exactly one entry in the selected set")
     selected = matches[0]
     return project_environment(dataset, selected, output, run_id,
                                hashlib.sha256(manifest_path.read_bytes()).hexdigest())

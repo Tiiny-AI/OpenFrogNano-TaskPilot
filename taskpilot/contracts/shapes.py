@@ -374,9 +374,6 @@ SHAPES['calibration-summary']['properties'].update(
 RUN_SHAPE['properties']['refinement']['required'] = ['enabled', 'max_revisions']
 REFINEMENT_ENABLED = {'properties': {'refinement': {'properties': {'enabled': {'const': True}}}}}
 RUN_SHAPE['allOf'] = [
-    {'if': {'required': ['solver_feedback'], 'properties': {
-        'solver_feedback': {'properties': {'enabled': {'const': True}}}}},
-     'then': {'properties': {'solver_feedback': {'required': ['tokenizer_path']}}}},
     {'if': REFINEMENT_ENABLED, 'then': {'properties': {'refinement': {'required': ['prompt']}}}},
     {'if': {'allOf': [REFINEMENT_ENABLED, {'properties': {'quality': {
         'required': ['refinement_check_enabled'], 'properties': {'refinement_check_enabled': {'const': True}}}}}]},
@@ -395,7 +392,7 @@ def schema_filename(kind: str) -> str:
 
 def schema_document(kind: str) -> dict:
     if kind not in SHAPES:
-        raise ContractError(f"未知协议类型：{kind}")
+        raise ContractError(f"Unknown contract type: {kind}")
     name, version = _SCHEMA_IDENTITIES.get(kind, (kind, 1))
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -513,25 +510,25 @@ def _shape(value, spec: dict, location: str) -> None:
             except ContractError:
                 pass
         if matches != 1:
-            raise ContractError(f"{location} 不符合唯一的证据格式")
+            raise ContractError(f"{location} must match exactly one evidence format")
         return
     types = spec["type"] if isinstance(spec["type"], list) else [spec["type"]]
     actual = {dict: "object", list: "array", str: "string", int: "integer", float: "number", bool: "boolean", type(None): "null"}.get(type(value))
     if actual not in types and not (actual == "integer" and "number" in types):
-        raise ContractError(f"{location} 类型错误，应为 {'/'.join(types)}")
+        raise ContractError(f"{location} must have type {'/'.join(types)}")
     if "const" in spec and value != spec["const"]:
-        raise ContractError(f"{location} 不支持的固定值／版本")
+        raise ContractError(f"{location} has an unsupported constant or version")
     if "enum" in spec and value not in spec["enum"]:
-        raise ContractError(f"{location} 不支持的取值")
+        raise ContractError(f"{location} has an unsupported value")
     if actual == "object":
         properties = spec.get("properties", {})
         missing = set(spec.get("required", [])) - value.keys()
         unknown = value.keys() - properties.keys()
         additional = spec.get("additionalProperties", False)
         if missing:
-            raise ContractError(f"{location} 缺少字段：{', '.join(sorted(missing))}")
+            raise ContractError(f"{location} is missing fields: {', '.join(sorted(missing))}")
         if unknown and additional is False:
-            raise ContractError(f"{location} 包含未知字段：{', '.join(sorted(unknown))}")
+            raise ContractError(f"{location} contains unknown fields: {', '.join(sorted(unknown))}")
         for key, child in properties.items():
             if key in value:
                 _shape(value[key], child, f"{location}.{key}")
@@ -540,34 +537,34 @@ def _shape(value, spec: dict, location: str) -> None:
                 _shape(value[key], additional, f"{location}.{key}")
     elif actual == "array":
         if len(value) < spec.get("minItems", 0):
-            raise ContractError(f"{location} 不能为空")
+            raise ContractError(f"{location} must not be empty")
         if len(value) > spec.get("maxItems", len(value)):
-            raise ContractError(f"{location} 超出允许项数")
+            raise ContractError(f"{location} exceeds the item limit")
         for index, item in enumerate(value):
             _shape(item, spec["items"], f"{location}[{index}]")
         if spec.get("uniqueItems") and any(item in value[:i] for i, item in enumerate(value)):
-            raise ContractError(f"{location} 含重复项")
+            raise ContractError(f"{location} contains duplicate items")
     elif actual == "string":
         if len(value) < spec.get("minLength", 0) or len(value) > spec.get("maxLength", len(value)) or ("pattern" in spec and not re.search(spec["pattern"], value)):
-            raise ContractError(f"{location} 格式错误")
+            raise ContractError(f"Invalid format at {location}")
     elif actual in {"integer", "number"}:
         if actual == "number" and not math.isfinite(value):
-            raise ContractError(f"{location} 必须是有限数值")
+            raise ContractError(f"{location} must be a finite number")
         if value < spec.get("minimum", value) or value > spec.get("maximum", value):
-            raise ContractError(f"{location} 超出允许范围")
+            raise ContractError(f"{location} is outside the allowed range")
         if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
-            raise ContractError(f"{location} 必须大于 {spec['exclusiveMinimum']}")
+            raise ContractError(f"{location} must exceed {spec['exclusiveMinimum']}")
 
 
 def _parent(revision: int, parent: int | None, location: str) -> None:
     if (revision == 1 and parent is not None) or (revision > 1 and (parent is None or parent >= revision)):
-        raise ContractError(f"{location} 的 parent_revision 与 revision 不一致")
+        raise ContractError(f"{location}: parent_revision does not match revision")
 
 
 def validate_document(kind: str, data: dict | str) -> None:
     """Validate local fields only; bundle loading additionally resolves references."""
     if kind not in SHAPES:
-        raise ContractError(f"未知协议类型：{kind}")
+        raise ContractError(f"Unknown contract type: {kind}")
     _shape(data, SHAPES[kind], kind)
     if kind in {'validation-evidence', 'proposer-context', 'analysis-config'}:
         from taskpilot.analysis.context import check_analysis_document
@@ -575,23 +572,23 @@ def validate_document(kind: str, data: dict | str) -> None:
     if kind == "dataset":
         paths = [entry["path"] for entry in data["files"]]
         if len(paths) != len(set(paths)):
-            raise ContractError(f"{kind}.files 含重复路径")
+            raise ContractError(f"{kind}.files contains duplicate paths")
     if kind == "checkpoint":
         if "latest" in data.split("/"):
-            raise ContractError("checkpoint 不能引用可变 latest 路径")
+            raise ContractError("Checkpoint must not refer to a mutable latest path")
     elif kind == "environment-index":
         identities = [(ref["environment_id"], ref["revision"]) for ref in data["environments"]]
         if len(identities) != len(set(identities)):
-            raise ContractError("environment-index 包含重复环境版本")
+            raise ContractError("environment-index contains duplicate environment revisions")
     elif kind == "dataset":
         if data["task_count"] != len(data["tasks"]):
-            raise ContractError("dataset.task_count 与任务索引数量不一致")
+            raise ContractError("dataset.task_count does not match the number of indexed tasks")
         if len({entry["task_id"] for entry in data["tasks"]}) != len(data["tasks"]):
-            raise ContractError("dataset 同一 task_id 只能发布一个 revision")
+            raise ContractError("A dataset can publish only one revision per task_id")
         if len({entry["path"] for entry in data["tasks"]}) != len(data["tasks"]):
-            raise ContractError("dataset 包含重复任务路径")
+            raise ContractError("Dataset contains duplicate task paths")
         if "manifest.json" in paths:
-            raise ContractError("dataset.files 不能包含 manifest.json 本身")
+            raise ContractError("dataset.files must not include manifest.json itself")
     elif kind == "run-config":
         from taskpilot.config import validate_run_semantics
         validate_run_semantics(data)
@@ -615,18 +612,18 @@ def validate_document(kind: str, data: dict | str) -> None:
             raise ContractError('quality-review counterexample requires an executable defect')
     elif kind == "quality-report":
         if data['verdict'] == 'clean' and (data['findings'] or data['counterexample'] is not None):
-            raise ContractError('quality-report clean 不能包含 findings 或 counterexample')
+            raise ContractError('A clean quality-report must have no findings or counterexample')
         if data['verdict'] == 'defect' and not data['findings']:
-            raise ContractError('quality-report defect 必须包含 findings')
+            raise ContractError('A defect quality-report requires findings')
         if any(finding['kind'] in {'gold_error', 'test_gap'} for finding in data['findings']):
             if data['counterexample'] is None:
-                raise ContractError('quality-report gold_error/test_gap 必须包含 counterexample')
+                raise ContractError('A gold_error or test_gap quality-report requires a counterexample')
     elif kind == "grade-record":
         tests = data["tests"]
         if len({t["test_id"] for t in tests}) != len(tests):
-            raise ContractError("grade-record 包含重复测试")
+            raise ContractError("grade-record contains duplicate tests")
         if data["success"] != all(t["outcome"] == "pass" for t in tests):
-            raise ContractError("grade-record.success 与逐测试结果不一致")
+            raise ContractError("grade-record.success does not match the individual test outcomes")
     elif kind == "solver-failure-record":
         proof = data["attribution"]
         collection = data["code"] == "solver_patch_collection"
@@ -636,75 +633,75 @@ def validate_document(kind: str, data: dict | str) -> None:
                   "solver_test_killed": "validated_task_test_killed",
                   "solver_test_crashed": "validated_task_test_crashed"}[data["code"]]
         if proof["method"] != method:
-            raise ContractError("solver-failure 的错误代码与证据方法不一致")
+            raise ContractError("solver-failure error code does not match the evidence method")
         keys = (("patched_log_ref", "unpatched_log_ref") if collection else
                 (("validation_ref", "report_ref", "prepare_log_ref") if data["code"] == "solver_patch_prepare"
                  else ("validation_ref", "report_ref", "test_log_ref")))
         for key in keys:
             if proof[key] not in data["logs"]:
-                raise ContractError("solver-failure 的归因日志必须包含在 logs 中")
+                raise ContractError("solver-failure must include its attribution log in logs")
         if collection and proof["patched_log_ref"] == proof["unpatched_log_ref"]:
-            raise ContractError("solver-failure 必须包含两个不同的执行观察")
+            raise ContractError("solver-failure requires two distinct execution observations")
     elif kind == "attempt-record":
         if data["grade_ref"] is not None and data["patch_ref"] is None:
-            raise ContractError("attempt-record 有评分时必须有补丁")
+            raise ContractError("An attempt-record with a grade requires a patch")
         error = data["error"]
         reason = data["end_reason"]
         if reason in {"infra_error", "protocol_failure"} and (error is None or error["kind"] != reason):
-            raise ContractError("attempt-record 的错误类型与终止原因不一致")
+            raise ContractError("attempt-record error kind does not match the end reason")
         if error is not None and error["kind"] not in {"infra_error", "protocol_failure", "task_failure"}:
-            raise ContractError("attempt-record.error 只记录基础设施、协议或已归因的求解失败")
+            raise ContractError("attempt-record.error accepts only infrastructure, protocol or attributed solver failures")
         failure = error is not None and error["kind"] == "task_failure"
         if failure:
             if error["code"] == "patch_export":
                 if (data["patch_ref"] is not None or data["grade_ref"] is not None or data["trace_ref"] is None
                         or reason in {"infra_error", "protocol_failure"} or "grading_failure_ref" in data):
-                    raise ContractError("补丁导出失败必须保留轨迹和原终止原因，不得伪造补丁或评分")
+                    raise ContractError("Patch export failure must preserve the trace and original end reason and must not include a patch or grade")
             elif (error["code"] not in {"solver_patch_collection", "solver_patch_prepare", "solver_test_timeout",
                                          "solver_test_killed", "solver_test_crashed"} or data["patch_ref"] is None
                     or data["grade_ref"] is not None or data["trace_ref"] is None
                     or reason in {"infra_error", "protocol_failure"} or "grading_failure_ref" not in data):
-                raise ContractError("已归因的求解失败必须保留补丁、轨迹和独立评分失败证据")
+                raise ContractError("An attributed solver failure requires a patch, a trace and independent grading failure evidence")
         elif "grading_failure_ref" in data:
-            raise ContractError("grading_failure_ref 只能用于已归因的求解失败")
+            raise ContractError("grading_failure_ref is reserved for attributed solver failures")
     elif kind == "calibration-summary":
         if not 0 <= data["successes"] <= data["valid_attempts"] <= data["N"]:
-            raise ContractError("calibration-summary 的有效尝试／成功计数无效")
+            raise ContractError("Invalid valid-attempt or success counts in calibration-summary")
         if (data["valid_attempts"] < data["N"]) != (data["admission"] == "incomplete"):
-            raise ContractError("calibration-summary 的完成状态与 N 不一致")
+            raise ContractError("calibration-summary completion status does not match N")
         if 'success_metric' in data:
             if not {'final_successes', 'truncated_successes', 'graded_successes'} <= data.keys():
-                raise ContractError('calibration-summary 缺少计分口径对应的诊断计数')
+                raise ContractError('calibration-summary is missing diagnostic counts for its success metric')
         raw = data.get('graded_successes', data['successes'])
         if raw > data['valid_attempts']:
-            raise ContractError('calibration-summary 的补丁通过计数无效')
+            raise ContractError('Invalid passing patch count in calibration-summary')
         for name in ('final_successes', 'truncated_successes'):
             if name in data and data[name] > raw:
-                raise ContractError('calibration-summary 的成功分类计数无效')
+                raise ContractError('Invalid success category counts in calibration-summary')
         if {'final_successes', 'truncated_successes'} <= data.keys():
             if data['final_successes'] + data['truncated_successes'] != raw:
-                raise ContractError('calibration-summary 的成功分类之和与补丁通过总数不一致')
+                raise ContractError('calibration-summary success categories do not add up to total passing patches')
         expected = data['final_successes'] if data.get('success_metric') == 'non_truncated' else raw
         if data['successes'] != expected:
-            raise ContractError('calibration-summary 的成功计数与 success_metric 不一致')
+            raise ContractError('calibration-summary success count does not match success_metric')
     if kind == "task":
         _parent(data["revision"], data["parent_revision"], kind)
     elif kind == "grading":
         if not data['f2p_tests'] and not ('hidden_test_files' in data and 'authored_tests' not in data):
-            raise ContractError('只有待分类的完整隐藏测试允许暂时没有 F2P')
+            raise ContractError('Only a full hidden suite awaiting classification may have no F2P tests')
         if set(data["f2p_tests"]) & set(data["p2p_tests"]):
-            raise ContractError("grading 的 F2P 与 P2P 不能重叠")
+            raise ContractError("Grading F2P and P2P tests must be disjoint")
     elif kind == "provenance":
         _parent(data["task_revision"], data["parent_revision"], kind)
         paths = [record["path"] for record in data["records"]]
         if len(set(paths)) != len(paths):
-            raise ContractError("provenance.records 含重复文件引用")
+            raise ContractError("provenance.records contains duplicate file references")
         if data["creation_kind"] == "manual":
             if data["generator"] is not None or data["prompt_ref"] is not None:
-                raise ContractError("manual provenance 的 generator/prompt_ref 必须为空")
+                raise ContractError("Manual provenance requires null generator and prompt_ref fields")
         else:
             generator = data["generator"]
             if generator is None or data["prompt_ref"] is None:
-                raise ContractError("generated provenance 必须提供 generator 和 prompt_ref")
+                raise ContractError("Generated provenance requires generator and prompt_ref")
             if generator["config_ref"] not in paths or data["prompt_ref"] not in paths:
-                raise ContractError("generated provenance 的配置和 prompt 必须列入带摘要的 records")
+                raise ContractError("Generated provenance must include the configuration and prompt in records with digests")

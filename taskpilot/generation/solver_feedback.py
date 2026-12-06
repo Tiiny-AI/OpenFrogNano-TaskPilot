@@ -118,6 +118,7 @@ class FeedbackPool:
         self.root = Path(root)
         self.config = deepcopy(config)
         self.settings = DEFAULTS | config.get('solver_feedback', {})
+        self.budget_unit = 'token' if self.settings.get('tokenizer_path') else 'byte'
         self.profile = profile(config)
         self.profile_id = digest(self.profile)
         self.clock, self.count_tokens = clock, count_tokens
@@ -288,17 +289,20 @@ class FeedbackPool:
             note=note,
             cases=[self._card(row) for band in BANDS for row in display[band]])
 
-    def _tokens(self, document):
+    def _size(self, document):
+        # Measure the same UTF-8 JSON bytes that are mounted in the author's container.
+        raw = encoded(document)
+        if self.budget_unit == 'byte':
+            return len(raw)
         if self.count_tokens is None:
             self.count_tokens = teacher_counter(self.settings['tokenizer_path'])
-        # Count exactly the serialized mounted file, including its metadata.
-        result = self.count_tokens(encoded(document).decode('utf-8'))
+        result = self.count_tokens(raw.decode('utf-8'))
         if type(result) is not int or result < 0:
             raise ContractError('Invalid teacher token count')
         return result
 
     def _fits(self, display):
-        return self._tokens(self._document(display)) <= self.settings['token_budget']
+        return self._size(self._document(display)) <= self.settings['token_budget']
 
     def _candidates(self, band, display):
         repos = Counter(row['repository'] for rows in display.values() for row in rows)
@@ -317,8 +321,8 @@ class FeedbackPool:
                     self._audit('baseline', task_id=task_id, reason='no_displayable_examples')
                     return None
                 document = read_json_file(_artifact(self.root, self.current))[0]
-                if document['profile_id'] != self.profile_id or self._tokens(document) > self.settings['token_budget']:
-                    raise ContractError('Feedback snapshot profile/token budget mismatch')
+                if document['profile_id'] != self.profile_id or self._size(document) > self.settings['token_budget']:
+                    raise ContractError('Feedback snapshot profile or size mismatch')
                 self._audit('snapshot_used', task_id=task_id, version=document['snapshot_version'],
                     case_ids=[card['case_id'] for card in document['cases']], ref=self.current)
                 return deepcopy(document)
@@ -340,7 +344,7 @@ class FeedbackPool:
                     if self._fits(trial):
                         display = trial
                         break
-                    self._audit('token_budget_exclusion', case_id=row['case_id'], operation='fill')
+                    self._audit(f'{self.budget_unit}_budget_exclusion', case_id=row['case_id'], operation='fill')
         for band in BANDS:
             last = self.last_rotation[band]
             # Cold fills never reset a band's established replacement cooldown.
@@ -364,20 +368,20 @@ class FeedbackPool:
                         display = trial
                         replacements += 1
                         break
-                    self._audit('token_budget_exclusion', case_id=row['case_id'], operation='replace')
+                    self._audit(f'{self.budget_unit}_budget_exclusion', case_id=row['case_id'], operation='replace')
             # No catch-up burst after a long idle period.
             self.last_rotation[band] = now
         if display == self.display:
             return
         document = self._document(display)
-        tokens = self._tokens(document)
-        if tokens > self.settings['token_budget']:
-            raise ContractError('Feedback snapshot exceeds token budget')
+        size = self._size(document)
+        if size > self.settings['token_budget']:
+            raise ContractError('Feedback snapshot exceeds configured size limit')
         ref = write(self.root, f'snapshots/v{self.version + 1:06d}.json', encoded(document))
         self._atomic('current.json', ref)
         self.version += 1
         self.current, self.display = ref, display
         self.shown.update(row['case_id'] for rows in display.values() for row in rows)
         self._persist()
-        self._audit('published', version=self.version, tokens=tokens,
+        self._audit('published', version=self.version, **{self.budget_unit + 's': size},
                     case_ids=[case['case_id'] for case in document['cases']], ref=ref)

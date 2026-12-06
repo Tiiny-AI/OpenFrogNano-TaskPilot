@@ -1,14 +1,14 @@
-# 离线协议测试数据
+# Offline protocol fixtures
 
-`bundle/` 是用户确认协议的离线 fixture，包含一个任务的 r1／r2、共享环境、共享 gold、独立 grading／provenance 清单及相应 solver JSONL。r2 只修订描述，复用同一补丁和隐藏测试文件；来源记录明确为手工 fixture，不代表 GLM 调用或策略反馈。
+`bundle/` contains hand-authored fixtures for two revisions of one task, a shared environment and gold patch, separate grading and provenance manifests, and their solver JSONL rows. Revision 2 changes only the description and reuses the implementation and hidden tests. The provenance records no GLM calls or solver feedback.
 
-所有资源校验值对应实际文件。`fixture/toy-calculator`、全 `1` 的 commit、`example.invalid` 镜像及全 `0` 的镜像摘要是虚构身份；不用于训练，不宣称容器或任务可执行，现有 SWE agent 接入仍需适配。
+All resource digests match the files. The repository `fixture/toy-calculator`, the all-ones commit, the `example.invalid` image and the all-zero image digest are placeholders for offline contract checks. Running these fixtures with a SWE agent would require real inputs and an adapter.
 
 ```bash
 python3 -m taskpilot check-bundle tests/fixtures/bundle
 python3 -m taskpilot show-solver-input tests/fixtures/bundle tasks/task-001/r1.json
 ```
 
-`solver/tasks.jsonl` 是两条白名单转换结果，测试核对其与清单一致；它同时含两个历史版本，仅作协议演示，不作为训练集发布。
+`solver/tasks.jsonl` contains the approved solver fields for both historical revisions. Tests compare those rows with the manifests. Both revisions are retained for protocol testing and excluded from training releases.
 
-完整 checkpoint／profile／配置／dataset 关联样例由 `tests/offline_example.py` 在仓库之外的全新目录创建。其中权重文件是说明文字，验证／校准均为构造记录；仅演示协议，不用于推理或训练。小型静态任务样例保留入库；真实权重、轨迹及凭据不入库。
+`tests/offline_example.py` builds a linked checkpoint, profile, configuration and dataset in a new directory outside the repository. The weights are placeholder text and the validation and calibration records are synthetic. Run these checks offline. Keep real weights, trajectories and credentials outside this fixture directory.

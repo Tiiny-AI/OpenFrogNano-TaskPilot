@@ -24,9 +24,9 @@ def check_checkpoint(model_dir: Path) -> str:
     try:
         root = Path(model_dir).resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise ContractError(f"checkpoint 模型目录不可用：{exc}") from exc
+        raise ContractError(f"Checkpoint model directory unavailable: {exc}") from exc
     if not root.is_dir() or "latest" in root.parts:
-        raise ContractError("checkpoint 模型目录必须为固定目录，不能解析到 latest")
+        raise ContractError("Checkpoint model directory must be pinned and must not resolve to latest")
     required = {"config.json", "tokenizer_config.json"}
     for name in required:
         _file(root, name)
@@ -34,21 +34,21 @@ def check_checkpoint(model_dir: Path) -> str:
                   if (root / name).is_file()]
     if not ({"tokenizer.json", "tokenizer.model"} & set(vocabulary)
             or {"vocab.json", "merges.txt"} <= set(vocabulary)):
-        raise ContractError("checkpoint 缺少 tokenizer 词表文件")
+        raise ContractError("Checkpoint has no tokenizer vocabulary file")
     for name in vocabulary:
         _file(root, name)
     config, _ = read_json_file(_file(root, "config.json"))
     tokenizer, _ = read_json_file(_file(root, "tokenizer_config.json"))
     if type(config) is not dict or not config or type(tokenizer) is not dict:
-        raise ContractError("checkpoint 模型／tokenizer 配置必须为有效对象")
+        raise ContractError("Checkpoint model and tokenizer configurations must be valid objects")
     templates = [name for name in ("chat_template.jinja", "chat_template.json") if (root / name).is_file()]
     if not _valid_template(tokenizer.get("chat_template")) and not templates:
-        raise ContractError("checkpoint 缺少实际 chat template")
+        raise ContractError("Checkpoint is missing a chat template")
     for name in templates:
         path = _file(root, name)
         value = read_json_file(path)[0] if path.suffix == ".json" else path.read_text(encoding="utf-8")
         if not _valid_template(value):
-            raise ContractError("checkpoint chat template 无效或为空")
+            raise ContractError("Checkpoint chat template is invalid or empty")
     has_weights = False
     for name in ("model.safetensors", "pytorch_model.bin"):
         if (root / name).is_file():
@@ -60,24 +60,24 @@ def check_checkpoint(model_dir: Path) -> str:
         index, _ = read_json_file(_file(root, name))
         mapping = index.get("weight_map") if type(index) is dict else None
         if type(mapping) is not dict or not mapping or any(type(k) is not str or not k for k in mapping):
-            raise ContractError("checkpoint 分片索引缺少有效 weight_map")
+            raise ContractError("Checkpoint shard index is missing a valid weight_map")
         for shard in mapping.values():
-            _shape(shard, RELATIVE, "weight_map 分片路径")
+            _shape(shard, RELATIVE, "weight_map shard path")
         for shard in set(mapping.values()):
             if not shard.endswith((".safetensors", ".bin")):
-                raise ContractError("checkpoint 分片文件扩展名无效")
+                raise ContractError("Invalid checkpoint shard extension")
             try:
                 _file(root, shard)
             except ContractError as exc:
-                raise ContractError(f"checkpoint 权重分片不可用：{shard}") from exc
+                raise ContractError(f"Checkpoint weight shard unavailable: {shard}") from exc
         has_weights = True
     if not has_weights:
-        raise ContractError("checkpoint 缺少 HF 权重或分片索引")
+        raise ContractError("Checkpoint has neither HF weights nor a shard index")
     return str(root)
 
 
-# 池校验是纯读：每个环境两次共享盘往返，串行 5189 个环境约 65 秒，8 线程实测 8.1 秒。
-# 线程只阻塞在 I/O 上；结果按 index 顺序消费，多处同时出错时报出的第一处与串行一致。
+# Validation reads each environment from shared storage twice. For 5,189 environments, eight threads took 8.1 seconds versus about 65 seconds in serial.
+# Threads wait on I/O. Consuming results in index order reports the same first error as serial validation.
 ENVIRONMENT_INDEX_WORKERS = 8
 
 

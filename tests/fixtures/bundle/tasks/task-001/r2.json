@@ -9,7 +9,7 @@
     "path": "environments/env-001/r1.json",
     "sha256": "b428715ef0ecc19608e6ac6971c4323cef4126b9f564d329293355862246eaaa"
   },
-  "problem_statement": "add(a, b) 应返回两个整数的算术和，包括零和负整数；保持已有乘法行为不变。",
+  "problem_statement": "add(a, b) must return the arithmetic sum of two integers, including zero and negative values. Preserve existing multiplication behavior.",
   "gold_patch_ref": {
     "resource_id": "gold-001",
     "revision": 1,
