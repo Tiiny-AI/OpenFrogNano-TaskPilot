@@ -1,6 +1,6 @@
 # OpenFrogNano-TaskPilot
 
-[![Dataset](https://img.shields.io/badge/Dataset-Tiiny%2FOpenFrogNano--TaskPilot--Data-blue)](https://huggingface.co/datasets/Tiiny/OpenFrogNano-TaskPilot-Data)
+[![Dataset](https://img.shields.io/badge/Dataset-Tiiny%2FOpenFrogNano--Tasks-blue)](https://huggingface.co/datasets/Tiiny/OpenFrogNano-Tasks)
 [![Model](https://img.shields.io/badge/HuggingFace-Tiiny%2FOpenFrogNano--4B-yellow)](https://huggingface.co/Tiiny/OpenFrogNano-4B)
 [![License](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
 
