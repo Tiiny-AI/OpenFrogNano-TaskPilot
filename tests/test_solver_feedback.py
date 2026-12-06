@@ -16,8 +16,7 @@ from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
 from test_refinement import round_setup, run_stopped
 from test_next_v2_round import next_round
-from test_runtime_protocols import example
-from test_runner import cli_args
+from round_inputs import cli_args
 
 
 @pytest.fixture(autouse=True)
@@ -371,6 +370,7 @@ def test_feedback_mount_is_initial_author_only_and_rewrite_stays_isolated(tmp_pa
     from test_data_pipeline import rewriting_pipeline, role_output, STATEMENT
     from taskpilot.generation.environments import write
     pipeline, environment, inventory = rewriting_pipeline()
+    pipeline.config['refinement'] = {'enabled': revision == 2}
     p = pool(tmp_path/'pool')
     add(p, 0, statement='FEEDBACK_SENTINEL public requirement')
     packet = p.snapshot()
@@ -409,7 +409,7 @@ def test_real_issue_request_binds_feedback_and_appended_instruction(round_setup,
     from taskpilot.generation.admission import TeacherAdmission
     from test_next_v2_config import issue_pipeline
     x = round_setup
-    c = deepcopy(x['config']);c['generation'].pop('prompts')
+    c = deepcopy(x['config'])
     c['data_pipeline'] = issue_pipeline(tmp_path)
     c['refinement']['enabled'] = False
     author_config = generation_from_run(c)
@@ -418,7 +418,7 @@ def test_real_issue_request_binds_feedback_and_appended_instruction(round_setup,
     async def transport(author, body, episode):
         requests.append(body)
         raise RuntimeError('stop-after-request-inspection')
-    pipeline = data_pipeline.NextPipeline(c, author_config, TeacherAdmission(1, [], started=0), transport, measure)
+    pipeline = data_pipeline.IssueFirstPipeline(c, author_config, TeacherAdmission(1, [], started=0), transport, measure)
     p = pool(tmp_path/'pool');add(p, 0)
     packet = p.snapshot()
     docs = {'base.json': pipeline.base(x['environment'], {'tests': ['private/test']}),

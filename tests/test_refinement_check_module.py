@@ -8,7 +8,7 @@ from taskpilot.contracts import ContractError, schema_document, validate_documen
 from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
 from test_quality import configure_round, execute_round, review_transport
-from test_quality_config import effective as quality_effective, example, quality_settings
+from test_quality_config import effective as quality_effective, quality_settings
 from test_refinement import round_setup
 
 
@@ -45,7 +45,7 @@ def test_disabled_module_does_not_require_its_prompt_on_disk(example, tmp_path):
             '--prompts.quality_refinement_check', str(tmp_path/'missing-prompt.json')])
 
 
-@pytest.mark.parametrize('mode', ['issue_first', 'legacy'])
+@pytest.mark.parametrize('mode', ['issue_first'])
 def test_enabled_module_requires_prompt_in_both_protocol_validators(example, tmp_path, mode):
     if mode == 'issue_first':
         config = effective(example, tmp_path)
@@ -111,11 +111,11 @@ def test_round_skips_disabled_stage_and_keeps_enabled_gate(round_setup, setting,
         check = result['results'][0]['revisions'][1]['refinement_check']
         assert check == dict(decision='disabled')
         assert not list(x['output'].glob('candidates/*/revisions/*/quality/refinement_check'))
-        assert result['teacher_admission']['dispatched'] == 5
+        assert result['teacher_admission']['dispatched'] == 11
     elif verdict == 'clean':
         assert result['target_met']
         assert stages == ['pre_review', 'refinement_check', 'pre_review', 'post_review']
-        assert result['teacher_admission']['dispatched'] == 6
+        assert result['teacher_admission']['dispatched'] == 12
     else:
         assert not result['admitted']
         assert result['rollouts_dispatched'] == 8

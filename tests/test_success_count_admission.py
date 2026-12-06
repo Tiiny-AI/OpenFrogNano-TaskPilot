@@ -11,8 +11,7 @@ from taskpilot.generation.environments import encoded
 from taskpilot.lifecycle import admission_target, admission_decision
 from test_generation import author, offline_task_images
 from test_refinement import round_setup
-from test_runner import cli_args
-from test_runtime_protocols import example
+from round_inputs import cli_args
 
 
 @pytest.mark.parametrize('successes', range(9))
@@ -82,7 +81,7 @@ def test_refinement_feedback_uses_both_counts_then_admits_three(round_setup, suc
     result = x['execute']()
     assert result['target_met'] and result['refinement_calls'] == 1
     selected = result['selected'][0]
-    path = x['output']/'candidates'/selected['task_id']/'refinement/from-r1/input/feedback.json'
+    path = Path(selected['bundle_root'])/'refinement/feedback.json'
     feedback = json.loads(path.read_text())
     assert feedback['target'] == dict(rule='success_counts', accepted_success_counts=[3, 4], direction=direction)
     summary = check_calibration_summary(Path(selected['bundle_root']), f"calibration/{selected['task_id']}/summary.json")
@@ -101,8 +100,9 @@ def test_both_counts_still_require_clean_quality_review(round_setup, monkeypatch
     x['controls']['successes'] = {1: successes}
     verdicts = None if clean else {('post_review', 1): 'defect'}
     transport, seen = review_transport(x, verdicts=verdicts)
-    async def replay(*args, **kwargs):
-        return dict(status='complete', decision='rejected', gold_failed=False, solver_failed=True)
+    async def replay(self, folder, task_path, report, *args, **kwargs):
+        return dict(status='complete', decision='rejected', gold_failed=False, solver_failed=True,
+                    counterexample_tests=[report['counterexample']['test_file'] + '::test_case'])
     monkeypatch.setattr(quality.QualityGate, 'replay', replay)
     result = execute_round(x, transport)
     assert bool(result['admitted']) == clean

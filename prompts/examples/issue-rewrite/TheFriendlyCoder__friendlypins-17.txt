@@ -1,2 +1,0 @@
-Add method for deleting pins
-To facilitate deletion of pins, we need to add a new `delete()` method to the Pins class to serve this purpose.

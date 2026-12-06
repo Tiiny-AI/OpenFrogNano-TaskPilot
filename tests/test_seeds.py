@@ -2,7 +2,6 @@
 
 import pytest
 
-from taskpilot.adapters.teacher_hermes import render_prompt
 from taskpilot.contracts import ContractError
 from taskpilot.generation import seeds
 
@@ -52,21 +51,3 @@ def test_novelty_rejects_copied_statement_and_reused_test_files():
         reference, reused, dict(hidden_test_files=['tests/test_taskpilot_old.py'])) == 'hidden_test_file_reused'
     assert seeds.novelty_violation(
         reference, reused, dict(hidden_test_files=['tests/test_old.py'])) == 'hidden_test_overwrites_seed_test'
-
-
-def test_render_prompt_injects_teacher_only_seed():
-    environment = dict(repository='repo', base_commit='abc', cwd='/testbed', initialization=[],
-                       test_runner=dict(framework='pytest', default_command='pytest', result_parser='pytest'))
-    inventory = dict(tests=['tests/test_old.py::test_old'])
-    author = dict(allowed_implementation_roots=['*'],
-                  allowed_new_hidden_test_pattern='tests/test_taskpilot_*.py',
-                  allowed_categories=['bug_fix'])
-    prompt = dict(prompt_version='fixture', system='system',
-                  user_template='{{ENVIRONMENT_JSON}}\n{{CREATION_REQUEST}}')
-    seeded = render_prompt(prompt, environment, inventory, author, seed=seed())
-    assert 'SEED_TASK_JSON' in seeded['user']
-    assert 'seed-1' in seeded['user']
-    assert 'SEED TASK REFERENCE' in seeded['system']
-    plain = render_prompt(prompt, environment, inventory, author)
-    assert 'SEED_TASK_JSON' not in plain['user']
-    assert 'SEED TASK REFERENCE' not in plain['system']

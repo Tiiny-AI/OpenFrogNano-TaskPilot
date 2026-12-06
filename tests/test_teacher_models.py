@@ -9,7 +9,6 @@ import pytest
 
 from test_generation import author, make_config
 from test_refinement import round_setup, offline_task_images
-from test_runtime_protocols import example
 from taskpilot.contracts import ContractError, load_task_package, validate_document
 from taskpilot.generation.config import load_config
 from taskpilot.model_config import base_url, normalize
@@ -39,11 +38,11 @@ def test_invalid_or_conflicting_urls(endpoint):
 
 
 def test_generation_config_gpt_and_default_empty_key(author, tmp_path, monkeypatch):
-    from taskpilot.adapters.teacher_hermes import payload, render_prompt
+    from round_inputs import teacher_body
     path=make_config(tmp_path,author[2]); config=json.loads(path.read_text())
     config['generation']=gpt(config['generation']); path.write_text(json.dumps(config))
     cfg,env,inventory,prompt=load_config(path)
-    body=payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+    body=teacher_body(cfg,env)
     assert body['model_api_key']=='EMPTY' and 'model_api_key_env' not in body
     assert body['api_mode']=='responses' and body['reasoning_effort']=='medium'
     assert body['reasoning_summary']=='auto' and body['model_base_url']=='http://127.0.0.1:8322/v1'
@@ -52,7 +51,7 @@ def test_generation_config_gpt_and_default_empty_key(author, tmp_path, monkeypat
     # never read a real key, and cannot persist it in request.json or provenance.
     monkeypatch.setenv('PRIVATE_TEACHER_KEY','private-test-secret')
     cfg['generation']['credential_env']='PRIVATE_TEACHER_KEY'
-    body=payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+    body=teacher_body(cfg,env)
     assert body['model_api_key_env']=='PRIVATE_TEACHER_KEY' and 'model_api_key' not in body
     assert 'private-test-secret' not in json.dumps(body) + json.dumps(cfg)
 
@@ -69,26 +68,26 @@ def test_invalid_gpt_options_fail_offline(author,tmp_path,change):
 
 
 def test_old_glm_defaults_remain_usable(author,tmp_path):
-    from taskpilot.adapters.teacher_hermes import payload,render_prompt
+    from round_inputs import teacher_body
     path=make_config(tmp_path,author[2]);cfg,env,inventory,prompt=load_config(path)
-    body=payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+    body=teacher_body(cfg,env)
     assert body['api_mode']=='chat_completions' and body['top_k']==-1
     assert body['temperature']==.7 and body['top_p']==.95
     assert 'reasoning_summary' not in body
 
 
 def test_teacher_context_capacity_is_optional_and_forwarded(author,tmp_path):
-    from taskpilot.adapters.teacher_hermes import payload,render_prompt
+    from round_inputs import teacher_body
     path=make_config(tmp_path,author[2]);cfg,env,inventory,prompt=load_config(path)
-    body=payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+    body=teacher_body(cfg,env)
     assert body.get('max_context_tokens') is None
     cfg['generation']['max_context_tokens']=200000
-    body=payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+    body=teacher_body(cfg,env)
     assert body['max_context_tokens']==200000
     for invalid in (0,-1,True,128):
         cfg['generation']['max_context_tokens']=invalid
         with pytest.raises(ContractError):
-            payload(cfg,env,inventory,render_prompt(prompt,env,inventory,cfg['author_environment']),'test')
+            teacher_body(cfg,env)
 
 
 def test_generator_leaves_teacher_history_for_hermes_to_manage():
@@ -155,7 +154,7 @@ def test_gpt_full_round_initial_validation_calibration_refine_admission(round_se
     result=x['execute']()
     assert result['target_met'] and result['initial_calls']==1 and result['refinement_calls']==1
     assert result['rollouts_dispatched']==16
-    assert len(x['calls'])==2 and len(x['validations'])==2
+    assert sum(episode.endswith('-issue') for episode, _ in x['calls']) == 2 and len(x['validations']) == 2
     for identity,body in x['calls']:
         assert body['api_mode']=='responses' and body['model_api_key']=='EMPTY'
         assert body['model']=='gpt-6.1-sol' and body['reasoning_summary']=='auto'

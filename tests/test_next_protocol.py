@@ -54,13 +54,8 @@ def gold_files():
             'implementation.patch': b'actual Git implementation patch'}
 
 
-def model_review(kind='quality-review'):
+def model_review():
     value = dict(verdict='clean', requirements=[dict(statement_id=CID, explanation='The current requirement.')], findings=[])
-    if kind == 'quality-review-planned':
-        value['task_type_id'] = 'type-one'
-    if kind == 'quality-review-planned-v4':
-        value.update(assigned_type_fit='match', type_fit_reason='The actual behavior covers the assigned direction.',
-                     type_fit_statement_ids=[CID])
     return value
 
 
@@ -179,19 +174,12 @@ def test_tests_assessment_is_fail_closed(fault):
         wire.canonicalize_files('tests', files, CONTEXT)
 
 
-@pytest.mark.parametrize('kind,version', [('quality-review', 2), ('quality-review-planned', 3),
-                                        ('quality-review-planned-v4', 4)])
-def test_quality_model_version_is_not_wire_version_and_canonical_v1_is_unchanged(kind, version):
-    context = dict(CONTEXT, quality_review_kind=kind, task_type_ids=['type-one'])
-    canonical, _ = wire.canonicalize_files('quality', {'review.json': wire.encoded(model_review(kind))}, context)
+def test_quality_model_version_is_not_wire_version_and_canonical_v1_is_unchanged():
+    context = CONTEXT
+    canonical, _ = wire.canonicalize_files('quality', {'review.json': wire.encoded(model_review())}, context)
     report = json.loads(canonical['review.json'])
-    assert report['schema_version'] == version
-    validate_document(kind, report)
-    if version == 3:
-        missing = dict(report)
-        missing.pop('task_type_id')
-        with pytest.raises(wire.ProtocolError):
-            wire.canonicalize_files('quality', {'review.json': wire.encoded(missing)}, context)
+    assert report['schema_version'] == 2
+    validate_document('quality-review', report)
 
 
 @pytest.mark.parametrize('role', ['quality', 'post_review', 'refinement_check'])

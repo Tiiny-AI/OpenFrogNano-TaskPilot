@@ -11,24 +11,13 @@ import pytest
 from taskpilot import runner
 from taskpilot.config import ConfigError, RunConfig, check_run_inputs, load_run_config
 from taskpilot.contracts import ContractError, schema_document, validate_document
-from test_runtime_protocols import builder, example
-
-REPO = Path(__file__).resolve().parents[1]
+import offline_example as builder
+from round_inputs import cli_args
 
 
 @pytest.fixture(autouse=True)
 def local_source_only(monkeypatch):
     monkeypatch.delenv('SOURCE_ROOT', raising=False)
-
-
-def cli_args(example, root):
-    return ['--run.dir', str(root), '--inputs.checkpoint', str(example / 'model'),
-        '--inputs.environment_index', str(example / 'dataset/environment-index.json'),
-        '--teacher.endpoint', 'http://teacher.test/v1', '--teacher.request_model', 'fixture',
-        '--services.generator_url', 'http://generator.test:8000',
-        '--services.grader_url', 'http://grader.test:8001',
-        '--services.solver_url', 'http://solver.test:8002',
-        '--ray.router_url', 'http://127.0.0.1:8003', '--pipeline.selection_seed', '123']
 
 
 def effective(example, tmp_path, *extra):
@@ -150,9 +139,8 @@ def test_unknown_runtime_field_still_fails(example, tmp_path):
             overrides=['runtime=' + json.dumps(config['runtime'])])
 
 
-def test_run_schema_export_is_synchronized_and_binding_optional():
+def test_run_schema_allows_optional_external_solver():
     schema = schema_document('run-config')
-    assert json.loads((REPO / 'schemas/run-config-v1.schema.json').read_text()) == schema
     runtime = schema['properties']['runtime']
     assert 'external_solver' in runtime['properties']
     assert 'external_solver' not in runtime['required']
@@ -172,3 +160,24 @@ def test_cli_binding_routes_to_runtime_without_start(example, tmp_path, manifest
     legacy = effective(example, tmp_path)
     assert make_runtime(legacy, tmp_path / 'legacy-output') is sentinel
     assert 'external_solver' not in calls[-1][1]
+
+
+@pytest.mark.parametrize('inherit_cache_dirs', [False, True])
+def test_solver_runtime_cache_and_concurrency_defaults(tmp_path, monkeypatch, inherit_cache_dirs):
+    from taskpilot.adapters.molt_runtime import runtime_from_config
+
+    monkeypatch.setenv('TRITON_CACHE_DIR', '/tmp/custom-triton')
+    config = {
+        'execution': {'hermes_endpoint': 'http://test-hermes', 'solver_endpoint': 'http://test-solver',
+                      'ray_address': 'local', 'control_node': 'node', 'solver_nodes': ['node'],
+                      'resources': {'cpus_per_environment': 2, 'rollout_resource_name': 'GPU'}},
+        'calibration': {'budget': {'max_context_tokens': 8192}},
+        'runtime': {'grading_cpus': 2},
+    }
+    runtime = runtime_from_config(config, 'fixture', tmp_path, inherit_cache_dirs=inherit_cache_dirs)
+    assert runtime.runtime_env['env_vars']['TRITON_CACHE_DIR'] == (
+        '/tmp/custom-triton' if inherit_cache_dirs else '/tmp/taskpilot/triton')
+    assert runtime.max_concurrency == 1000
+    assert runtime_from_config(config, 'fixture', tmp_path, default_max_concurrency=64).max_concurrency == 64
+    config['runtime']['max_concurrency'] = 8
+    assert runtime_from_config(config, 'fixture', tmp_path, default_max_concurrency=64).max_concurrency == 8

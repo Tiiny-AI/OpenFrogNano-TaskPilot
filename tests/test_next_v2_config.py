@@ -10,12 +10,9 @@ from taskpilot import runner
 from taskpilot.config import (ConfigError, check_run_inputs, load_data_pipeline_prompts,
                              load_run_config, validate_execution_mode)
 from taskpilot.contracts import ContractError, schema_document, validate_document
-from taskpilot.contracts.shapes import schema_filename
-from test_runtime_protocols import example
-from test_runner import cli_args
+from round_inputs import cli_args
 
 ROLES = ('reporter', 'blind_contract', 'public_contract', 'evidence_review')
-ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
@@ -53,32 +50,19 @@ def issue_pipeline(tmp_path):
 @pytest.mark.parametrize('version', [1, 2])
 def test_archive_shapes_still_validate_but_execution_rejects_before_io(example, tmp_path, monkeypatch, version):
     archived = pipeline(tmp_path, version)
-    validate_document('data-pipeline-config', archived)
-    Draft202012Validator(schema_document('data-pipeline-config')).validate(archived)
-    from test_quality_config import quality_settings
-    baseline = load_run_config(example/'run.toml', ready=True).data
-    baseline['quality'] = quality_settings()
-    baseline['data_pipeline'] = archived
-    validate_document('run-config', baseline)
-    Draft202012Validator(schema_document('run-config')).validate(baseline)
-    # Structural archive loading does not inspect prompt paths.
-    loaded = load_run_config(example/'run.toml', ready=True, check_inputs=False, overrides=[
-        'quality=' + json.dumps(baseline['quality']), 'data_pipeline=' + json.dumps(archived)])
-    assert loaded.data['data_pipeline'] == archived
-    def denied(*args, **kwargs):
-        pytest.fail('Retired execution reached file input loading')
-    monkeypatch.setattr(Path, 'open', denied)
-    for call in (lambda: validate_execution_mode(baseline),
-                 lambda: check_run_inputs(baseline), lambda: load_data_pipeline_prompts(archived)):
-        with pytest.raises(ConfigError, match='migrate to issue_first'):
-            call()
+    assert not Draft202012Validator(schema_document('data-pipeline-config')).is_valid(archived)
+    with pytest.raises(ContractError):
+        validate_document('data-pipeline-config', archived)
+    with pytest.raises(ConfigError, match='issue_first'):
+        validate_execution_mode({'data_pipeline': archived})
 
 
 @pytest.mark.parametrize('value', [None, [], 'issue_first'])
 def test_execution_policy_rejects_non_object_pipeline(value):
-    with pytest.raises(ConfigError, match='配置对象'):
+    with pytest.raises(ConfigError, match='issue_first'):
         validate_execution_mode({'data_pipeline': value})
-    validate_execution_mode({})
+    with pytest.raises(ConfigError, match='issue_first'):
+        validate_execution_mode({})
 
 
 @pytest.mark.parametrize('mode', ['next_v1', 'next_v2', 'off'])
@@ -120,9 +104,3 @@ def test_issue_first_defaults_load_only_new_role_and_native_quality_templates(ex
     Draft202012Validator(schema_document('run-config')).validate(config)
     assert set(load_data_pipeline_prompts(config['data_pipeline'])) == {'issue', 'rewrite', 'tests', 'gold'}
     assert not (tmp_path/'run').exists()
-
-
-@pytest.mark.parametrize('kind', ['run-config', 'candidate-work', 'data-pipeline-config',
-                                 'data-pipeline-config-v2', 'design-evidence-v2'])
-def test_relevant_schema_copies_match_canonical(kind):
-    assert (ROOT/'schemas'/schema_filename(kind)).read_text() == json.dumps(schema_document(kind), ensure_ascii=False, indent=2) + '\n'

@@ -11,7 +11,6 @@ from types import SimpleNamespace as NS
 import pytest
 
 from test_generation import author, git, make_config
-from test_quality_repair import repair
 from taskpilot.adapters import teacher_hermes, molt_runtime
 from taskpilot.adapters.task_images import ImageTasks, ImageError, install
 from taskpilot.contracts import solver_row
@@ -43,8 +42,8 @@ def test_real_initialization_keeps_original_history_and_refs(author, tmp_path, r
     git(repo, 'remote', 'add', 'fixture', 'https://example.invalid/repository')
     before = deepcopy(environment)
     if role == 'teacher':
-        body = teacher_hermes.payload(config, environment, inventory,
-                                     dict(system='Create a task', user='Create a task'), 'teacher')
+        from round_inputs import teacher_body
+        body = teacher_body(config, environment)
     else:
         task = dict(revision=1, environment_revision=1, docker_image=environment['image_ref'],
                     cwd=str(repo), base_commit=environment['base_commit'], docker_init_command='printf initialized > installed.txt')
@@ -65,19 +64,6 @@ def test_real_initialization_keeps_original_history_and_refs(author, tmp_path, r
     assert git(repo, 'remote', 'get-url', 'fixture').strip() == b'https://example.invalid/repository'
     assert (repo/'installed.txt').read_text() == 'initialized'
     assert environment == before
-
-
-def test_repair_keeps_original_image_and_parent_bootstrap(repair):
-    x = repair
-    before = deepcopy(x['package'].environment)
-    body, _ = quality_repair.payload(x['config'], x['package'], dict(prompt_version='fixture', system='repair',
-        user='preserve regressions'), x['inputs'], x['ref'])
-    task = body['tasks'][0]
-    assert task['docker_image'] == before['image_ref']
-    assert task['docker_init_command'].index('git reset --hard') < task['docker_init_command'].index('TASKPILOT_QUALITY_REPAIR')
-    assert 'prepared_environment' not in task and 'docker_episode_init_command' not in task
-    assert task['docker_volumes'] == [str(x['inputs']) + ':/taskpilot-input:ro']
-    assert x['package'].environment == before
 
 
 def test_task_images_retain_and_release_with_stale_rl_environment(monkeypatch):

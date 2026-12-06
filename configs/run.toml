@@ -14,9 +14,6 @@ request_model = "default"
 # deployment_version、credential_env 可省略，表示明确未知／未配置（JSON null）。
 # credential_env 只写环境变量名；不写凭据值。
 # max_tokens、timeout_seconds 待定；max_context_tokens 可选，设置后启用 Hermes 标准 Chat Completions 压缩。
-[generation.prompts.initial]
-[generation.prompts.policy_refinement]
-# 教师初始生成和难度 refine prompt；质量门禁使用独立的 quality.prompts 引用。
 [generation.sampling]
 # temperature、top_p、top_k 待定。
 
@@ -25,7 +22,7 @@ request_model = "default"
 # 生成、验证、校准和评分均单次执行；基础设施故障记录后终止该题目链。
 
 [calibration]
-# N 未在报告中披露；seeds 要包含恰好 N 个不同整数。
+# seeds 需要恰好 N 个不同整数。
 N = 8
 seeds = [42, 43, 44, 45, 46, 47, 48, 49]
 [calibration.sampling]
@@ -44,7 +41,6 @@ target_task_count = 300
 [refinement]
 enabled = false
 # 默认停用难度调整；有效 C=1，不读取 refinement prompt。设 true 可重新启用。
-# 显式启用的 issue_first 新配置会独立冻结默认 R3；此历史 combined 草案仍使用 generation.prompts.policy_refinement。
 max_revisions = 4
 # C=4 包括 r1；最多三次 refine，每条链最多 32 条实际 rollout。
 
@@ -67,31 +63,22 @@ solver_endpoint = "http://127.0.0.1:18818"
 # max_inflight_tasks = W：端到端在途任务链上限，数值待本轮选择。
 [execution.resources]
 rollout_resource_name = "GPU"
-# 当前 solver 为 2/4/5 号各 8 个 TP1，引擎共 24；使用内置 GPU，不新增 Ray 标签。
-# cpus_per_environment 待定。
-
-
-[source_ref]
-# path、snapshot_id 来自固定源码快照。
+# cpus_per_environment 由本次部署配置。
 
 [author_environment]
 # 允许类别、新隐藏测试文件名模式、CPU/内存和工具超时。
 
-# 历史配置缺少顶层 quality 时保持关闭，不回写字段或改变冻结 SHA。
-# 新 CLI 默认开启，可用 --no-quality.enabled 关闭；下面是可选 TOML 草稿。
-# [quality]
-# enabled = true
-# max_repairs = 1  # 只允许 0 或 1；省略默认 1。reviewer 省略/null 继承同一教师。
-# [quality.prompts.pre_review]
-# path = "/absolute/path/prompts/quality-pre-review.json"
-# sha256 = "<sha256>"
-# [quality.prompts.post_review]
-# path = "/absolute/path/prompts/quality-post-review.json"
-# sha256 = "<sha256>"
-# [quality.prompts.repair]
-# path = "/absolute/path/prompts/quality-repair.json"
-# sha256 = "<sha256>"
-# [quality.prompts.refinement_check]
-# path = "/absolute/path/prompts/quality-refinement-check.json"
-# sha256 = "<sha256>"
-# 显式 [quality.reviewer] 必须提供完整教师模型配置（除 prompts），并通过相同模型语义校验。
+[data_pipeline]
+schema_version = 1
+mode = "issue_first"
+# Freeze the path and SHA-256 of each role prompt before running.
+[data_pipeline.prompts.issue]
+[data_pipeline.prompts.rewrite]
+[data_pipeline.prompts.tests]
+[data_pipeline.prompts.gold]
+
+[quality]
+enabled = true
+post_review_enabled = false
+max_repairs = 1
+[quality.prompts.pre_review]

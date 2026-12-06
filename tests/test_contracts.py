@@ -15,10 +15,10 @@ from taskpilot.cli import main
 from taskpilot.contracts import (
     ContractError, check_bundle, load_task_package, schema_document, solver_row, validate_document,
 )
-from taskpilot.contracts.shapes import SHAPES
+from taskpilot.contracts.shapes import SHAPES, schema_filename
 
 REPO = Path(__file__).resolve().parents[1]
-FIXTURE = REPO / "examples/bundle"
+FIXTURE = REPO / "tests/fixtures/bundle"
 TASK = "tasks/task-001/r1.json"
 ENV = "environments/env-001/r1.json"
 GOLD = "resources/gold-001/r1/manifest.json"
@@ -271,7 +271,14 @@ def test_cli_reports_bundle_errors_and_outputs_only_one_solver_row(bundle, capsy
     assert "协议检查失败" in output.err
 
 
-def test_checked_in_schemas_match_canonical_shapes_and_validate_examples():
+def test_schema_export_to_requested_directory(tmp_path):
+    output = tmp_path / "dist" / "schemas"
+    subprocess.run([sys.executable, str(REPO / "scripts/export_schemas.py"), str(output)], cwd=tmp_path, check=True)
+    expected = {schema_filename(kind): schema_document(kind) for kind in SHAPES}
+    assert {path.name: json.loads(path.read_text()) for path in output.iterdir()} == expected
+
+
+def test_contract_schemas_validate_examples():
     packages = check_bundle(FIXTURE)
     samples = {
         "task": packages[0].task, "environment": packages[0].environment,
@@ -282,7 +289,6 @@ def test_checked_in_schemas_match_canonical_shapes_and_validate_examples():
     for kind in samples:
         schema = schema_document(kind)
         Draft202012Validator.check_schema(schema)
-        assert json.loads((REPO / "schemas" / f"{kind}-v1.schema.json").read_text()) == schema
         Draft202012Validator(schema).validate(samples[kind])
         invalid = deepcopy(samples[kind])
         invalid["unapproved_field"] = "value"
@@ -309,7 +315,7 @@ from taskpilot.cli import main
 assert main(['check-bundle', sys.argv[2]]) == 0
 """
     result = subprocess.run(
-        [sys.executable, "-I", "-c", code, str(REPO / "src"), str(FIXTURE)],
+        [sys.executable, "-I", "-c", code, str(REPO), str(FIXTURE)],
         capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr

@@ -392,7 +392,7 @@ def test_complete_cli_boundary_via_loopback_http(tmp_path, evidence, monkeypatch
         config = config_for(tmp_path, evidence,
             endpoint=f'http://127.0.0.1:{server.server_port}/v1', credential_env='ANALYSIS_LOOPBACK_KEY')
         env = dict(os.environ)
-        env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1] / 'src') + ':'
+        env['PYTHONPATH'] = os.pathsep.join([str(Path(__file__).resolve().parents[1]), os.environ.get('PYTHONPATH', '')])
         result = subprocess.run([sys.executable, '-m', 'taskpilot', 'analyze-validation', str(config), str(tmp_path / 'out')],
             env=env, cwd=str(Path(__file__).resolve().parents[1]), capture_output=True, text=True, timeout=20)
         assert result.returncode == 0, result.stderr

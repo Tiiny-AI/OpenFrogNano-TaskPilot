@@ -2,7 +2,7 @@
 
 import asyncio
 from copy import deepcopy
-import importlib.util
+import offline_example as builder
 import json
 from pathlib import Path
 import shutil
@@ -16,9 +16,6 @@ from taskpilot.contracts.shapes import ContractError
 from taskpilot.lifecycle import ErrorKind
 from taskpilot.adapters.http_grader import HTTPGrader as RealHTTPGrader
 
-spec = importlib.util.spec_from_file_location("fixture_builder", Path(__file__).parents[1] / "scripts/build_offline_example.py")
-builder = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(builder)
 
 
 @pytest.fixture

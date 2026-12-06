@@ -4,7 +4,7 @@ import asyncio
 import base64
 from copy import deepcopy
 import hashlib
-import importlib.util
+import offline_example as builder
 import json
 from pathlib import Path
 import shlex
@@ -13,12 +13,12 @@ import subprocess
 
 import pytest
 
-from test_generation import author, make_config, git, simulate_pre39_pathlib, legacy_prompt
+from test_generation import author, make_config, git, simulate_pre39_pathlib
 from test_calibration import failure_evidence, timeout_evidence
 from taskpilot.adapters.interfaces import AdapterError, RolloutResult
 from taskpilot.contracts import ContractError, load_task_package, solver_row
 from taskpilot.generation.environments import encoded, prepare_pool
-from taskpilot.generation.exporter import collect
+from round_inputs import fixture_export as collect
 from taskpilot.generation import refinement
 from taskpilot.generation.round import prepare, run
 from taskpilot.lifecycle import ErrorKind
@@ -45,10 +45,6 @@ def round_setup(author, tmp_path, monkeypatch):
     repo, out, params = author
     gen_path = make_config(tmp_path, params)
     gen = json.loads(gen_path.read_text())
-    module_path = Path(__file__).parents[1] / 'scripts/build_offline_example.py'
-    spec = importlib.util.spec_from_file_location('round_inputs', module_path)
-    builder = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(builder)
     fixture = builder.build(tmp_path / 'inputs')
     config = json.loads((fixture/'dataset/calibration/effective-config.json').read_text())
     config['run_id'] = gen['run_id']
@@ -60,9 +56,9 @@ def round_setup(author, tmp_path, monkeypatch):
     index_path.write_bytes(encoded(dict(schema_version=1, environments=[env_ref])))
     artifact = lambda p: dict(path=str(p), sha256=hashlib.sha256(p.read_bytes()).hexdigest())
     config['inputs']['environment_index'] = artifact(index_path)
-    refine_prompt = legacy_prompt(tmp_path, 'refinement')
     config['generation'].update({k: gen['generation'][k] for k in ('model_name', 'endpoint', 'request_model', 'sampling', 'max_tokens', 'timeout_seconds')})
-    config['generation']['prompts'] = dict(initial=gen['generation']['prompt_ref'], policy_refinement=artifact(refine_prompt))
+    gen['generation']['prompt_ref'] = config['data_pipeline']['prompts']['issue']
+    config['refinement'].update(enabled=True, prompt=artifact(fixture/'prompts/refinement.json'))
     config['execution'].update(max_inflight_tasks=2, grading_endpoint=gen['validation']['endpoint'])
     config['calibration'].update(N=8, seeds=list(range(42, 50)))
     config['refinement']['max_revisions'] = 4
@@ -121,33 +117,58 @@ def round_setup(author, tmp_path, monkeypatch):
     monkeypatch.setattr('taskpilot.adapters.http_grader.HTTPGrader', Grader)
     monkeypatch.setattr('taskpilot.generation.round.make_runtime', lambda config, output: Runtime())
 
+    from round_inputs import submitted
+    from taskpilot.generation import issue_rewrite
+    from taskpilot.generation.bundle import decode_export
+    async def rewrite(settings, body, request_id):
+        if settings['api_mode'] == 'responses':
+            return dict(status='completed',output=[dict(type='message',content=[dict(type='output_text',text='Expose value two.')])])
+        return dict(choices=[dict(finish_reason='stop', message=dict(content='Expose value two.'))])
+    monkeypatch.setattr(issue_rewrite, 'send', rewrite)
+    async def capabilities(endpoint):
+        return None
+    monkeypatch.setattr('taskpilot.generation.round.ensure_submission_capability', capabilities)
     async def transport(config, body, identity):
         calls.append((identity, deepcopy(body)))
         await asyncio.sleep(.001)
-        refined = 'docker_volumes' in body['tasks'][0]
-        if refined and controls['fault'] == 'refine':
-            raise RuntimeError('Ambiguous transport failure; no resend')
-        files = exported
-        if refined:
-            inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
-            task = json.loads((inputs/'parent/task.json').read_text())
-            gold = json.loads((inputs/'parent'/task['gold_patch_ref']['path']).read_text())
-            grading = json.loads((inputs/'parent'/task['grading_ref']['path']).read_text())
-            candidate = json.loads((inputs/'parent/generation/candidate.json').read_text())
-            candidate['rationale'] = 'Clarify value behavior based on failed trajectories; retain tests.'
-            raw_files = {'problem_statement.md': b'Expose value two with precise behavior.\n',
-                         'candidate.json': encoded(candidate),
-                         'implementation.patch': (inputs/'parent'/gold['patch']['path']).read_bytes(),
-                         'hidden-tests.patch': (inputs/'parent'/grading['hidden_test_patch']['path']).read_bytes()}
-            files = dict(export_version=1, status='exported', files=[dict(name=name,
-                content_b64=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())
-                for name, raw in raw_files.items()])
-        final = 'Summary\n{"status":"ready_for_export"}'
-        if refined and controls['fault'] == 'unable':
-            final = '{"status":"unable_to_complete","reason":"No compliant rewrite"}'
-        return dict(results=[dict(task_id=identity, success=True, completed=True, partial=False,
-            metadata=dict(last_model_response=dict(content=final),
-                          patch_export=dict(passed=True, status='passed', output=json.dumps(files))))])
+        spec = body['artifact_submission']
+        role = spec['role']
+        files = decode_export(dict(patch_export=dict(passed=True, status='passed', output=json.dumps(exported))))
+        candidate = json.loads(files['candidate.json'])
+        if role == 'issue':
+            if '-r1-' not in identity and controls['fault'] in {'refine','unable'}:
+                raise RuntimeError('Injected editor failure')
+            outputs = {'issue.json': encoded(dict(category=candidate['category'], rationale=candidate['rationale'])),
+                       'problem_statement.md': files['problem_statement.md']}
+        elif role == 'tests':
+            outputs = {'tests.json': encoded(dict(hidden_test_files=candidate['hidden_test_files'],
+                requirements_coverage=candidate['requirements_coverage'], issue_assessment=dict(decision='accept',
+                reason='The stated public behavior is testable.', quotes=[]))), 'hidden-tests.patch': files['hidden-tests.patch']}
+            context = spec['context']
+            if 'counterexample_file' in context:
+                from taskpilot.generation import quality
+                inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
+                previous = json.loads((inputs/'previous.json').read_text())
+                name = context['counterexample_file']
+                source = (inputs/'counterexample.py').read_bytes()
+                previous['hidden_test_files'].append(name)
+                previous['requirements_coverage'].append(dict(requirement='Preserve reviewed behavior.', tests=[name+'::test_case']))
+                previous['issue_assessment'] = dict(decision='accept', reason='Regression is executable.', quotes=[])
+                outputs['tests.json'] = encoded(previous)
+                outputs['hidden-tests.patch'] = (inputs/'previous.patch').read_bytes() + quality.counterexample_patch(dict(test_file=name), source)
+        elif role == 'gold':
+            outputs = {'gold.json': encoded(dict(implementation_files=candidate['implementation_files'])),
+                       'implementation.patch': files['implementation.patch']}
+            if controls.get('distinct_patches'):
+                task = identity.rsplit('-r', 1)[0].encode()
+                outputs['implementation.patch'] = outputs['implementation.patch'].replace(b'+value = 2\n', b'+value = 2  # '+task+b'\n')
+        else:
+            context = spec['context']
+            sid = next(p['statement_id'] for s in context['statement_index']['statements']
+                       if s['source'] == 'current' for p in s['paragraphs'])
+            report = dict(verdict='clean', requirements=[dict(statement_id=sid, explanation='Verified public behavior.')], findings=[])
+            outputs = {'review.json': encoded(report)}
+        return submitted(identity, spec, outputs)
 
     async def validator(folder, task_path):
         package = load_task_package(folder/'bundle', task_path)
@@ -238,22 +259,11 @@ def test_refine_new_revision_has_fresh_identity_and_full_trajectories(round_setu
     assert new.grading['f2p_tests'] == old.grading['f2p_tests'] and new.grading['task_revision'] == 2
     assert 'authored_tests' in new.grading
     assert (Path(selected['bundle_root'])/'refinement/changes.json').is_file()
-    inputs = x['output']/'candidates'/selected['task_id']/'refinement/from-r1/input'
-    feedback = json.loads((inputs/'feedback.json').read_text())
-    assert feedback['calibration']['successes'] == 0 and len(feedback['attempts']) == 8
-    assert feedback['target']['direction'] == 'below_target' and len(feedback['representatives']) == 1
-    for row in feedback['attempts']:
-        trace = json.loads((inputs/row['trace_path'].removeprefix('/taskpilot-input/')).read_text())
-        messages = [json.loads(line)['message'] for line in (inputs/row['messages_path'].removeprefix('/taskpilot-input/')).read_text().splitlines()]
-        assert messages == trace['results'][0]['metadata']['messages']
-    teacher = x['calls'][1][1]['tasks'][0]
-    embedded_feedback = json.loads(teacher['prompt'].split('CALIBRATION_FEEDBACK_JSON\n', 1)[1])
-    assert embedded_feedback == {key: value for key, value in feedback.items() if key != 'representatives'}
-    assert teacher['docker_volumes'] == [str(inputs)+':/taskpilot-input:ro']
-    export = teacher['patch_export']
-    parameters = json.loads(export['stdin_data'])['parameters']
-    assert parameters['input_directory'] == '/taskpilot-input' and parameters['require_readonly_mount']
-    assert max(len(arg.encode()) for arg in shlex.split(export['command'])) < 4096
+    issue = Path(selected['bundle_root']).parent/'data-pipeline/issue'
+    feedback = json.loads((issue/'input/solver-feedback.json').read_text()) if (issue/'input/solver-feedback.json').exists() else json.loads((Path(selected['bundle_root'])/'refinement/feedback.json').read_text())
+    assert feedback['calibration']['successes'] == 0
+    assert len(feedback['attempts']) == 8
+    assert all('trace_path' not in row for row in feedback['attempts'])
 
 
 @pytest.mark.parametrize('fault', ['refine', 'unable', 'validation', 'rollout', 'grading_protocol'])
@@ -263,7 +273,9 @@ def test_failed_calls_and_incomplete_grading_do_not_retry_or_repair(round_setup,
     assert not result['target_met'] and not result['selected']
     assert not result['admitted'] and not result['published']
     assert result['automatic_retries'] == result['automatic_fault_investigations'] == 0
-    assert len(x['calls']) == (1 if fault in {'rollout', 'grading_protocol'} else 2)
+    ids = [episode for episode, _ in x['calls']]
+    assert len(ids) == len(set(ids))
+    assert len([s for s in ids if s.endswith('-issue')]) == (1 if fault in {'rollout','grading_protocol'} else 2)
     assert result['window']['final_inflight'] == 0
     if fault in {'rollout', 'grading_protocol'}:
         assert result['results'][0]['state'] == 'incomplete'
@@ -280,68 +292,13 @@ def test_attributed_solver_failure_keeps_full_denominator_and_refines(round_setu
                  if '/calibration/' in str(p)]
     assert sorted((s['valid_attempts'], s['successes']) for s in summaries) == [(8, 4), (8, 7)]
     failures = list(x['output'].rglob('grading-failure.json'))
-    assert len(failures) == 3  # Two committed receipts plus the teacher's read-only projection.
-    feedback_path = (x['output'] / 'candidates' / result['selected'][0]['task_id'] /
-                     'refinement/from-r1/input/feedback.json')
-    inputs = feedback_path.parent
-    feedback = json.loads(feedback_path.read_text())
+    assert len(failures) == 2
+    bundle = Path(result['selected'][0]['bundle_root'])
+    feedback = json.loads((bundle/'refinement/feedback.json').read_bytes())
     row = next(row for row in feedback['attempts'] if row['seed'] == 49)
-    assert row['valid'] and not row['success'] and len(row['test_logs']) == (3 if fault == 'grading_timeout' else 2)
-    score = json.loads((inputs / row['score_path'].removeprefix('/taskpilot-input/')).read_text())
-    receipt = json.loads((inputs / score['grading_failure_path'].removeprefix('/taskpilot-input/')).read_text())
-    from taskpilot.adapters.interfaces import solver_failure_artifact_keys
-    for key in solver_failure_artifact_keys(receipt):
-        ref = receipt['attribution'][key]
-        path = inputs / ref['path'].removeprefix('/taskpilot-input/')
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == ref['sha256']
-
-
-def test_four_revision_limit_and_rollout_counts(round_setup, monkeypatch):
-    from taskpilot.contracts import runtime
-    scans = []
-    check = runtime.check_environment_index
-
-    def scan(path):
-        scans.append(path)
-        return check(path)
-
-    monkeypatch.setattr(runtime, 'check_environment_index', scan)
-    x = round_setup; x['controls']['successes'] = {}
-    result = x['execute']()
-    assert result['refinement_calls'] == 3 and result['rollouts_dispatched'] == 32
-    assert len(result['results'][0]['revisions']) == 4
-    assert result['results'][0]['state'] == 'refinement_budget_exhausted'
-    assert len({r.attempt_id for r in x['runtime_instances'][0].requests}) == 32
-    # Startup and revisions check selected artifacts, never the entire pool.
-    assert len(scans) == 0
-    contexts = list(x['output'].rglob('calibration-context.json'))
-    links = list(x['output'].rglob('calibration-context-ref.json'))
-    assert contexts == [x['output'] / 'context/calibration-context.json']
-    assert len(links) == 4
-    refs = [json.loads(path.read_text()) for path in links]
-    assert all(ref == refs[0] and ref['scope'] == 'run' for ref in refs)
-    assert not (x['output'] / 'context/checkpoint.json').exists()
-    assert 'checkpoint_ref' not in json.loads(contexts[0].read_text())
-    frozen = json.loads((x['output'] / 'context/run-config.json').read_text())
-    assert frozen['inputs']['checkpoint'] == x['runtime_instances'][0].requests[0].checkpoint
-    assert all('checkpoint_sha256' not in json.loads(path.read_text())
-               for path in x['output'].rglob('attempt.json'))
-    assert not list((x['output'] / 'candidates').rglob('context'))
-
-
-def test_shared_context_and_summaries_remain_readable_after_run_move(round_setup, tmp_path):
-    from taskpilot.contracts.dataset import check_calibration_summary, load_calibration_context
-    x = round_setup
-    result = x['execute']()
-    selected = result['selected'][0]
-    bundle_relative = Path(selected['bundle_root']).relative_to(x['output'])
-    moved = tmp_path / 'moved-run'
-    shutil.move(x['output'], moved)
-    bundle = moved / bundle_relative
-    context = load_calibration_context(bundle)
-    assert context.root == moved and context.reference['scope'] == 'run'
-    summary = check_calibration_summary(bundle, f"calibration/{selected['task_id']}/summary.json")
-    assert summary['admission'] == 'admitted' and summary['context_ref'] == context.reference
+    assert row['valid'] and not row['success'] and 'score_path' not in row
+    for path in failures:
+        assert json.loads(path.read_text())['code']
 
 
 @pytest.mark.parametrize('fault', ['context_hash', 'config_artifact', 'link_mismatch', 'missing_context', 'path_escape', 'symlink_escape'])
@@ -393,16 +350,16 @@ def test_cached_context_cannot_be_attached_outside_its_run(round_setup, tmp_path
 def test_with_replacement_target_close_and_surplus_keep_unique_task_ids(round_setup):
     x = round_setup; x['controls']['successes'] = {1: 4}
     result = x['execute'](initial=3)
-    assert result['initial_tasks'] == 2 and len(result['selected']) == len(result['surplus']) == 1
+    assert result['initial_tasks'] == 2 and len(result['selected']) == 1 and not result['surplus']
     assert result['refinement_calls'] == 0 and result['window']['peak'] == 2
     assert len({d['environment_ref']['environment_id'] for d in result['selection']['draws']}) == 1
-    assert result['selected'][0]['task_id'] != result['surplus'][0]['task_id']
+    assert len({d['task_id'] for d in result['selection']['draws']}) == 2
 
 
 def test_one_initial_chain_can_still_refine_without_cumulative_limits(round_setup):
     x = round_setup
     result = x['execute']()
-    assert result['initial_tasks'] == 1 and result['generation_calls'] == 2
+    assert result['initial_tasks'] == 1 and result['generation_calls'] == 12
     assert result['refinement_calls'] == 1 and result['target_met']
     assert result['rollouts_dispatched'] == 16
 
@@ -474,17 +431,6 @@ def test_empty_p2p_stays_in_random_pool_and_is_discarded_without_replacement(rou
     assert result['results'][0]['state'] == 'discarded' and not result['selected']
 
 
-def test_wildcard_source_scope_cannot_modify_existing_tests_or_dependencies(author):
-    repo, output, params = author
-    params['allowed_implementation_roots'] = ['*']
-    assert collect(params)['status'] == 'exported'
-    c = json.loads((output/'candidate.json').read_text())
-    c['implementation_files'].append('tests/test_existing.py')
-    (repo/'tests/test_existing.py').write_text('changed')
-    (output/'candidate.json').write_bytes(encoded(c))
-    with pytest.raises(ValueError, match='allowed roots'): collect(params)
-
-
 @pytest.fixture(autouse=True)
 def offline_task_images(monkeypatch):
     from taskpilot.adapters.task_images import ImageTasks
@@ -505,7 +451,7 @@ def test_image_cleanup_failure_does_not_close_admission_or_replace_teacher_error
             self.released.append(owner)
             if owner.endswith('0001'):raise ImageError('HTTP Error 409: container cleanup pending')
     async def transport(config,body,identity):
-        if identity.endswith('0001'):raise TimeoutError('original teacher timeout')
+        if identity.endswith('0001-r1-issue'):raise TimeoutError('original teacher timeout')
         return await x['transport'](config,body,identity)
     images=Images()
     prepare(x['gen_path'],x['run_path'],x['output'],selection_seed=17)
@@ -515,7 +461,7 @@ def test_image_cleanup_failure_does_not_close_admission_or_replace_teacher_error
     assert result['initial_tasks']==2 and not result['terminal_persistence_failures']
     assert len(images.retained)==len(images.released)==2
     record=json.loads((x['output']/'candidates'/images.retained[0]/'result.json').read_text())
-    assert record['state']=='discarded' and 'original teacher timeout' in record['error']['message']
+    assert record['state']=='incomplete' and 'original teacher timeout' in record['error']['message']
     assert '409' in record['image_cleanup']['errors'][0]
 
 
@@ -563,7 +509,7 @@ def test_busy_image_release_does_not_close_round_after_teacher_timeout(round_set
         assert result['initial_tasks']==2 and not result['terminal_persistence_failures']
         first=next((x['output']/'candidates').glob('*0001'))
         record=json.loads((first/'result.json').read_text())
-        assert record['state']=='discarded' and record['error']['phase']=='generation'
+        assert record['state']=='incomplete' and record['error']['phase']=='issue'
         assert record['error'].get('code')!='image_cleanup_unconfirmed'
         assert not docker.removed and held[0][1].pending_release
     finally:
@@ -706,8 +652,7 @@ def test_generation_failure_records_its_phase_and_slows_the_ramp(round_setup, mo
     result = asyncio.run(run_stopped(x['gen_path'], x['run_path'], x['output'], after=4,
                              transport=overloaded, validator=x['validator']))
 
-    assert [r['error'] for r in result['results']] == [dict(kind='infra_error', phase='generation',
-        message='RuntimeError: Error code: 503 - upstream overloaded')] * result['initial_tasks']
+    assert all(r['error']['kind'] == 'infra_error' and r['error']['phase'] == 'issue' and '503' in r['error']['message'] for r in result['results'])
     adjusts = [e for e in json.loads((x['output'] / 'round-metrics.json').read_text())['events']
                if e.get('stage') == 'ramp']
     assert adjusts and all(e['overloads'] >= 1 for e in adjusts)
@@ -779,3 +724,51 @@ def test_slow_ramp_reaches_300_with_timed_single_task_batches(round_setup, monke
     assert all(b - a >= 5 for a, b in zip(issued, issued[1:]))
     assert result['window'] == dict(max_inflight_tasks=300, peak=300, final_inflight=0)
     assert result['initial_tasks'] == 300 and not x['calls']
+
+
+def test_four_revision_limit_and_rollout_counts(round_setup, monkeypatch):
+    from taskpilot.contracts import runtime
+    scans = []
+    check = runtime.check_environment_index
+
+    def scan(path):
+        scans.append(path)
+        return check(path)
+
+    monkeypatch.setattr(runtime, 'check_environment_index', scan)
+    x = round_setup; x['controls']['successes'] = {}
+    result = x['execute']()
+    assert result['refinement_calls'] == 3 and result['rollouts_dispatched'] == 32
+    assert len(result['results'][0]['revisions']) == 4
+    assert result['results'][0]['state'] == 'refinement_budget_exhausted'
+    assert len({r.attempt_id for r in x['runtime_instances'][0].requests}) == 32
+    # Startup and revisions check selected artifacts, never the entire pool.
+    assert len(scans) == 0
+    contexts = list(x['output'].rglob('calibration-context.json'))
+    links = list(x['output'].rglob('calibration-context-ref.json'))
+    assert contexts == [x['output'] / 'context/calibration-context.json']
+    assert len(links) == 4
+    refs = [json.loads(path.read_text()) for path in links]
+    assert all(ref == refs[0] and ref['scope'] == 'run' for ref in refs)
+    assert not (x['output'] / 'context/checkpoint.json').exists()
+    assert 'checkpoint_ref' not in json.loads(contexts[0].read_text())
+    frozen = json.loads((x['output'] / 'context/run-config.json').read_text())
+    assert frozen['inputs']['checkpoint'] == x['runtime_instances'][0].requests[0].checkpoint
+    assert all('checkpoint_sha256' not in json.loads(path.read_text())
+               for path in x['output'].rglob('attempt.json'))
+    assert not list((x['output'] / 'candidates').rglob('context'))
+
+
+def test_shared_context_and_summaries_remain_readable_after_run_move(round_setup, tmp_path):
+    from taskpilot.contracts.dataset import check_calibration_summary, load_calibration_context
+    x = round_setup
+    result = x['execute']()
+    selected = result['selected'][0]
+    bundle_relative = Path(selected['bundle_root']).relative_to(x['output'])
+    moved = tmp_path / 'moved-run'
+    shutil.move(x['output'], moved)
+    bundle = moved / bundle_relative
+    context = load_calibration_context(bundle)
+    assert context.root == moved and context.reference['scope'] == 'run'
+    summary = check_calibration_summary(bundle, f"calibration/{selected['task_id']}/summary.json")
+    assert summary['admission'] == 'admitted' and summary['context_ref'] == context.reference

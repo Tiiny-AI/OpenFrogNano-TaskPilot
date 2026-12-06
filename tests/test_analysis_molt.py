@@ -79,7 +79,7 @@ def test_native_complete_sweep_whitelist_and_cli(native, tmp_path):
     _, selection, _ = native
     target = tmp_path / 'evidence.json'
     # Exercise the public CLI rather than only the internal adapter API.
-    result = subprocess.run(['bash', 'scripts/taskpilot', 'export-molt-validation',
+    result = subprocess.run([sys.executable, '-m', 'taskpilot', 'export-molt-validation',
         str(selection), str(target)], cwd=Path(__file__).parents[1], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     ref = json.loads(result.stdout)

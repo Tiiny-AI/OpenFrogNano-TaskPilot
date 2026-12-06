@@ -13,7 +13,7 @@ from taskpilot.config import check_run_inputs, load_run_config, normalize_qualit
 from taskpilot.contracts import ContractError, schema_document, validate_document
 from taskpilot.generation.config import generation_from_run
 from taskpilot.generation.quality import QualityGate, max_resource_revisions
-from test_quality_config import effective, example, quality_settings
+from test_quality_config import effective, quality_settings
 
 
 @pytest.mark.parametrize('flags,expected', [
@@ -64,7 +64,7 @@ def test_post_prompt_requirement_matches_host_and_json_schema(example, tmp_path,
     validator = Draft202012Validator(schema_document('run-config'))
     validator.validate(config)
     config['quality']['prompts'].pop('post_review')
-    if setting is False:
+    if setting is not True:
         validate_document('run-config', config)
         validator.validate(config)
         check_run_inputs(config)
@@ -83,20 +83,6 @@ def test_post_switch_requires_boolean(example, tmp_path, value):
     assert not Draft202012Validator(schema_document('run-config')).is_valid(config)
 
 
-def test_normalization_preserves_legacy_post_behavior_without_mutation(example):
-    config = load_run_config(example/'run.toml', ready=True).data
-    config['quality'] = quality_settings()
-    before = deepcopy(config)
-    normalized = normalize_quality(config)
-    assert config == before
-    assert 'post_review_enabled' not in config['quality']
-    assert normalized['quality']['post_review_enabled'] is True
-    assert normalized['quality']['refinement_check_enabled'] is False
-    assert normalized['quality']['enabled'] is True
-    config['quality']['post_review_enabled'] = False
-    assert normalize_quality(config)['quality']['post_review_enabled'] is False
-
-
 def test_toml_override_can_omit_post_prompt_only_when_disabled(example):
     settings = quality_settings()
     settings['post_review_enabled'] = False
@@ -106,7 +92,7 @@ def test_toml_override_can_omit_post_prompt_only_when_disabled(example):
     assert config['quality']['post_review_enabled'] is False
     assert 'post_review' not in config['quality']['prompts']
     assert config['quality']['max_repairs'] == 1
-    settings.pop('post_review_enabled')
+    settings['post_review_enabled'] = True
     with pytest.raises(ValueError, match='post_review'):
         load_run_config(example/'run.toml', ready=True,
             overrides=['quality=' + json.dumps(settings)])
@@ -156,13 +142,13 @@ def test_quality_gate_rejects_direct_disabled_post_before_any_work(example, tmp_
 
 
 @pytest.mark.parametrize('setting', ['omitted', True])
-def test_quality_gate_legacy_and_enabled_load_post(example, tmp_path, setting):
+def test_quality_gate_loads_only_enabled_stages(example, tmp_path, setting):
     config = load_run_config(example/'run.toml', ready=True).data
     config['quality'] = quality_settings()
     if setting is True:
         config['quality']['post_review_enabled'] = True
     gate = QualityGate(config, generation_from_run(config), None, None, None)
-    assert set(gate.prompts) == {'pre_review', 'post_review', 'repair'}
+    assert set(gate.prompts) == ({'pre_review', 'post_review'} if setting is True else {'pre_review'})
 
 
 @pytest.mark.parametrize('global_enabled', [False, True])
@@ -170,14 +156,14 @@ def test_quality_gate_legacy_and_enabled_load_post(example, tmp_path, setting):
 @pytest.mark.parametrize('pre_repairs,post_repairs', [(0, 0), (1, 1), (2, 5)])
 def test_resource_scope_keeps_pre_budget_and_excludes_unused_post(global_enabled, post_enabled,
                                                                pre_repairs, post_repairs):
-    config = dict(refinement=dict(max_revisions=3), quality=dict(enabled=global_enabled,
+    config = dict(refinement=dict(max_revisions=3, enabled=True), quality=dict(enabled=global_enabled,
         max_repairs=pre_repairs, max_post_review_repairs=post_repairs))
     if post_enabled != 'omitted':
         config['quality']['post_review_enabled'] = post_enabled
-    expected = 3 + (pre_repairs + (0 if post_enabled is False else post_repairs)
+    expected = 3 + (pre_repairs + (post_repairs if post_enabled is True else 0)
                     if global_enabled else 0)
     assert max_resource_revisions(config) == expected
-    assert max_resource_revisions(dict(refinement=dict(max_revisions=3))) == 3
+    assert max_resource_revisions(dict(refinement=dict(max_revisions=3, enabled=True))) == 3
 
 
 def test_cli_switch_changes_only_post_config_and_not_budgets(example, tmp_path):

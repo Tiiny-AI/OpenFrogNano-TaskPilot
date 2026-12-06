@@ -3,11 +3,11 @@ import asyncio
 from copy import deepcopy
 import io
 import json
-from pathlib import Path
 import socket
 
 import pytest
 
+from taskpilot import PROMPT_ROOT
 from taskpilot.contracts import ContractError, load_task_package
 from taskpilot.generation import data_pipeline as dp, quality
 from taskpilot.generation import round as rounds
@@ -37,9 +37,7 @@ def next_round(round_setup, monkeypatch, tmp_path):
     config = configure_round(x)
     off_config = deepcopy(config)
     config['data_pipeline'] = issue_pipeline(tmp_path)
-    config['generation'].pop('prompts')
-    prompts = Path(__file__).parents[1]/'prompts'
-    config['quality']['prompts'] = {stage: artifact(prompts/name) for stage, name in {
+    config['quality']['prompts'] = {stage: artifact(PROMPT_ROOT / name) for stage, name in {
         'pre_review': 'issue-first-quality-pre-review.json',
         'post_review': 'issue-first-quality-post-review.json',
         'refinement_check': 'issue-first-quality-refinement-check.json'}.items()}
@@ -52,7 +50,7 @@ def next_round(round_setup, monkeypatch, tmp_path):
 
     class Pipeline:
         def __init__(self, config, author, teacher, transport, measure):
-            self.teacher, self.measure = teacher, measure
+            self.author, self.teacher, self.measure = author, teacher, measure
         async def compose(self, folder, environment, inventory, tid, revision, **kwargs):
             if failure:
                 raise dp.StageFailure(failure['phase'], 'Stage failed', kind=failure['kind'],
@@ -61,8 +59,7 @@ def next_round(round_setup, monkeypatch, tmp_path):
             async def composed():
                 # Deliberately reuse only the existing controller fixture export.
                 # This is not a replacement for real collector/grader E2E coverage.
-                response = await x['transport']({}, {'tasks': [{'task_id': tid}]}, tid)
-                files = decode_export(response['results'][0]['metadata'])
+                files = decode_export(dict(patch_export=dict(passed=True, status='passed', output=json.dumps(x['exported']))))
                 if revision > 1:
                     files['problem_statement.md'] = b'Expose value two with precise public behavior.\n'
                 write(folder/'data-pipeline/issue', 'prompt.json', encoded(dict(
@@ -71,6 +68,21 @@ def next_round(round_setup, monkeypatch, tmp_path):
                 return files, {}
             return await self.teacher.run('initial' if revision == 1 else 'refinement', tid, revision,
                 lambda: self.measure('issue', tid, revision, composed))
+
+        async def repair(self, folder, task_path, destination, *args):
+            package = load_task_package(folder/'bundle', task_path)
+            tid, revision = package.task['task_id'], package.task['revision']
+            async def repaired():
+                repairs.append(revision)
+                files = {'problem_statement.md': package.task['problem_statement'].encode(),
+                    'candidate.json': (folder/'bundle/generation/candidate.json').read_bytes(),
+                    'implementation.patch': (folder/'bundle'/package.gold['patch']['path']).read_bytes(),
+                    'hidden-tests.patch': (folder/'bundle'/package.grading['hidden_test_patch']['path']).read_bytes()}
+                records = {'config.json': encoded(self.author), 'prompt.json': encoded({'prompt_version': 'fixture'})}
+                return build_revision(folder/'bundle', task_path, destination/'bundle', files, records,
+                    package.provenance['generator'], config['run_id'], kind_prefix='quality-repair-r' + str(revision + 1))
+            return await self.teacher.run('quality_repair', tid, revision + 1,
+                lambda: self.measure('quality_repair', tid, revision + 1, repaired))
 
     class Gate:
         def __init__(self, config, author, teacher, transport, measure, **kwargs):
@@ -89,22 +101,7 @@ def next_round(round_setup, monkeypatch, tmp_path):
                 lambda: self.measure(stage, package.task['task_id'], revision, reviewed))
         async def replay(self, *args, **kwargs):
             return dict(status='complete', gold_failed=False)
-        async def repair(self, folder, task_path, destination, *args):
-            package = load_task_package(folder/'bundle', task_path)
-            tid, revision = package.task['task_id'], package.task['revision']
-            async def repaired():
-                repairs.append(revision)
-                files = {'problem_statement.md': package.task['problem_statement'].encode(),
-                    'candidate.json': (folder/'bundle/generation/candidate.json').read_bytes(),
-                    'implementation.patch': (folder/'bundle'/package.gold['patch']['path']).read_bytes(),
-                    'hidden-tests.patch': (folder/'bundle'/package.grading['hidden_test_patch']['path']).read_bytes()}
-                records = {'config.json': encoded(self.author), 'prompt.json': encoded({'prompt_version': 'fixture'})}
-                return build_revision(folder/'bundle', task_path, destination/'bundle', files, records,
-                    package.provenance['generator'], config['run_id'], kind_prefix='quality-repair-r' + str(revision + 1))
-            return await self.teacher.run('quality_repair', tid, revision + 1,
-                lambda: self.measure('quality_repair', tid, revision + 1, repaired))
-
-    monkeypatch.setattr(dp, 'NextPipeline', Pipeline)
+    monkeypatch.setattr(dp, 'IssueFirstPipeline', Pipeline)
     monkeypatch.setattr(quality, 'QualityGate', Gate)
     async def transport(author_config, body, episode):
         author_calls.append((episode, deepcopy(body)))
@@ -120,8 +117,7 @@ def next_round(round_setup, monkeypatch, tmp_path):
             chosen['data_pipeline'] = archived_pipeline(tmp_path, 1 if mode == 'next_v1' else 2)
         chosen['quality'].update(max_repairs=q, max_post_review_repairs=r)
         generation = json.loads(x['gen_path'].read_text())
-        generation['generation']['prompt_ref'] = (chosen['data_pipeline']['prompts']['issue']
-            if mode == 'issue_first' else chosen['generation']['prompts']['initial'])
+        generation['generation']['prompt_ref'] = config['data_pipeline']['prompts']['issue']
         x['gen_path'].write_bytes(encoded(generation))
         x['controls']['successes'] = successes
         outcomes.update(decisions or {})
@@ -149,7 +145,7 @@ def test_quality_clean_goes_directly_to_calibration_without_learning_artifacts(n
     result = next_round['run']({1: 4})
     assert result['target_met'] and result['rollouts_dispatched'] == 8
     assert next_round['views'] == [('pre_review', 1), ('post_review', 1)]
-    assert not hasattr(dp.NextPipeline, 'evaluate')
+    assert not hasattr(dp.IssueFirstPipeline, 'evaluate')
 
 
 def test_initial_and_full_refinement_use_one_composition_and_public_feedback(next_round):

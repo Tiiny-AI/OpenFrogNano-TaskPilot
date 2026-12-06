@@ -33,7 +33,7 @@ def post_round(round_setup, monkeypatch):
         if name == 'repair-regression' and fault.get('regression') == 'failed':
             return dict(status='complete', decision='repairable', gold_failed=True)
         return dict(status='complete', decision='repairable', gold_failed=False,
-                    solver_failed=bool(kwargs.get('selected')), supported_test_gap=True)
+                    solver_failed=bool(kwargs.get('selected')), supported_test_gap=True, counterexample_tests=[report['counterexample']['test_file']+'::test_case'])
 
     monkeypatch.setattr(quality.QualityGate, 'replay', replay)
 
@@ -47,27 +47,12 @@ def post_round(round_setup, monkeypatch):
         wrapped, seen = review_transport(x, verdicts=verdicts, failure=failure)
 
         async def transport(author, body, episode):
-            if not episode.endswith('-quality-repair'):
-                return await wrapped(author, body, episode)
-            inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
-            package = load_task_package(inputs/'parent', 'task.json')
-            review = json.loads((inputs/'review.json').read_text())
-            source = (inputs/'counterexample.py').read_bytes()
-            candidate = json.loads((inputs/'parent/generation/candidate.json').read_text())
-            candidate['hidden_test_files'].append(review['counterexample']['test_file'])
-            files = {
-                'problem_statement.md': package.task['problem_statement'].encode(),
-                'candidate.json': encoded(candidate),
-                'implementation.patch': (inputs/'parent'/package.gold['patch']['path']).read_bytes(),
-                'hidden-tests.patch': (inputs/'parent'/package.grading['hidden_test_patch']['path']).read_bytes()
-                    + quality.counterexample_patch(review['counterexample'], source),
-            }
-            repairs.append(dict(parent=package.task['revision'], review=deepcopy(review), files=deepcopy(files)))
-            if fault.get('calibration') == 'incomplete':
-                x['controls']['fault'] = 'rollout'
-            return dict(results=[dict(task_id=episode, success=True, completed=True, partial=False,
-                metadata=dict(metadata(files), last_model_response=dict(content='{"status":"ready_for_export"}')))])
-
+            context = body['artifact_submission']['context']
+            if 'counterexample_file' in context:
+                repairs.append(context['counterexample_file'])
+                if fault.get('calibration') == 'incomplete':
+                    x['controls']['fault'] = 'rollout'
+            return await wrapped(author, body, episode)
         result = execute_round(x, transport)
         return result, seen
 
@@ -86,25 +71,25 @@ def test_only_admissible_calibration_runs_post_review(post_round, successes):
         assert result['results'][0]['revisions'][0]['post_review']['decision'] == 'not_applicable'
 
 
-def test_default_post_repair_revalidates_recalibrates_and_skips_pre_review(post_round):
+def test_post_repair_revalidates_reviews_and_recalibrates(post_round):
     result, seen = post_round['run']({1: 4, 2: 3}, {('post_review', 1): 'defect'})
     assert result['target_met'] and result['selected'][0]['revision'] == 2
     assert result['quality_repair_calls'] == 1 and result['refinement_calls'] == 0
     assert result['rollouts_dispatched'] == 16
-    assert [s[0] for s in seen] == ['pre_review', 'post_review']
+    assert [s[0] for s in seen] == ['pre_review', 'post_review', 'pre_review']
     assert post_round['replays'] == [(1, 'post_review'), (2, 'repair-regression')]
     rows = result['results'][0]['revisions']
     assert [r['quality_repairs'] for r in rows] == [0, 0]
     assert [r['post_review_repairs'] for r in rows] == [0, 1]
-    assert rows[1]['pre_review']['decision'] == 'skipped_after_repair'
+    assert rows[1]['pre_review']['decision'] == 'clean'
     assert rows[1]['post_review']['decision'] == 'skipped_after_final_repair'
     assert rows[1]['validation'] and rows[1]['repair_regression']['gold_failed'] is False
     root = Path(rows[1]['bundle_root'])
     package = load_task_package(root, rows[1]['task_path'])
-    counter = post_round['repairs'][0]['review']['counterexample']['test_file']
+    counter = post_round['repairs'][0]
     assert counter in package.grading['hidden_test_files']
     assert any(t.startswith(counter+'::') for t in package.grading['authored_tests'])
-    assert (root/'quality-repair/review.json').read_bytes() == encoded(post_round['repairs'][0]['review'])
+    assert json.loads((root/'quality-repair/review.json').read_bytes())['counterexample']['test_file'] == counter
     assert rows[0]['calibration']['task_revision'] == 1 and rows[1]['calibration']['task_revision'] == 2
     from taskpilot.contracts.dataset import check_calibration_summary
     calibration = check_calibration_summary(root, f"calibration/{package.task['task_id']}/summary.json")
@@ -125,8 +110,12 @@ def test_post_budget_is_chain_wide_across_difficulty_refinement(post_round, post
     rows = result['results'][0]['revisions']
     assert [r['post_review_repairs'] for r in rows] == {
         0: [0], 1: [0, 1], 2: [0, 1, 1, 2]}[post_budget]
-    assert [s[0] for s in seen] == ['pre_review', 'post_review'] + (
-        ['pre_review', 'post_review'] if post_budget == 2 else [])
+    expected = ['pre_review', 'post_review']
+    if post_budget:
+        expected += ['pre_review']
+    if post_budget == 2:
+        expected += ['pre_review', 'post_review', 'pre_review']
+    assert [stage for stage, _, _ in seen] == expected
     if post_budget != 2:
         assert result['results'][0]['error']['phase'] == ('post_review' if post_budget == 0 else 'calibration')
 
@@ -135,7 +124,7 @@ def test_pre_and_post_repair_budgets_are_independent(post_round):
     result, seen = post_round['run']({2: 4, 3: 3},
         {('pre_review', 1): 'defect', ('post_review', 2): 'defect'}, pre_budget=1)
     assert result['target_met'] and result['quality_repair_calls'] == 2
-    assert [s[0] for s in seen] == ['pre_review', 'post_review']
+    assert [s[0] for s in seen] == ['pre_review', 'pre_review', 'post_review', 'pre_review']
     rows = result['results'][0]['revisions']
     assert [r['quality_repairs'] for r in rows] == [0, 1, 1]
     assert [r['post_review_repairs'] for r in rows] == [0, 0, 1]
@@ -153,7 +142,7 @@ def test_last_repair_admits_without_another_post_review(post_round, post_budget)
     assert result['target_met'] and result['selected'][0]['revision'] == post_budget + 1
     assert result['quality_repair_calls'] == post_budget and result['refinement_calls'] == 0
     assert result['rollouts_dispatched'] == 8 * (post_budget + 1)
-    assert [s[0] for s in seen] == ['pre_review'] + ['post_review'] * post_budget
+    assert [s[0] for s in seen] == ['pre_review', 'post_review'] * post_budget + ['pre_review']
     last = result['results'][0]['revisions'][-1]
     assert last['post_review']['decision'] == 'skipped_after_final_repair'
     assert last['post_review_repairs'] == post_budget
@@ -166,7 +155,7 @@ def test_last_repair_discards_outside_admission_without_refining(post_round, suc
     assert not result['admitted'] and result['selected'] == []
     assert result['quality_repair_calls'] == 1 and result['refinement_calls'] == 0
     assert result['rollouts_dispatched'] == 16
-    assert [s[0] for s in seen] == ['pre_review', 'post_review']
+    assert [s[0] for s in seen] == ['pre_review', 'post_review', 'pre_review']
     assert result['curriculum_count'] == 0
     assert result['results'][0]['state'] == 'discarded'
     assert result['results'][0]['error']['phase'] == 'calibration'
@@ -179,7 +168,7 @@ def test_incomplete_last_repair_calibration_never_admits(post_round):
     assert not result['admitted'] and result['selected'] == []
     assert result['results'][0]['state'] == 'incomplete'
     assert result['quality_repair_calls'] == 1 and result['refinement_calls'] == 0
-    assert [s[0] for s in seen] == ['pre_review', 'post_review']
+    assert [s[0] for s in seen] == ['pre_review', 'post_review', 'pre_review']
 
 
 @pytest.mark.parametrize('fault', ['failed', 'incomplete', 'validation'])

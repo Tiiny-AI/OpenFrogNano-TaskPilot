@@ -19,7 +19,7 @@ from taskpilot.contracts import load_task_package
 from taskpilot.generation import repair_challenges
 from taskpilot.generation.bundle import build_bundle, decode_export
 from taskpilot.generation.environments import encoded
-from taskpilot.generation.exporter import collect
+from round_inputs import fixture_export as collect
 from swe_grader.client import ClientError
 from swe_grader.protocol import binding, check_request, sha
 from swe_grader.resources import ResourceLoader

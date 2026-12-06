@@ -9,7 +9,7 @@ from taskpilot.contracts import load_task_package
 from taskpilot.generation.bundle import build_bundle, decode_export
 from taskpilot.generation.config import load_config
 from taskpilot.generation.environments import encoded
-from taskpilot.generation.exporter import collect
+from round_inputs import fixture_export as collect
 from taskpilot.generation.repair_challenges import replay
 from swe_grader.parsers import parse_junit
 from test_generation import author, git, make_config

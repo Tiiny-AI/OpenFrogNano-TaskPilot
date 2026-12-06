@@ -15,7 +15,7 @@ from taskpilot.adapters import solver_manifest as manifests
 from taskpilot.adapters.solver_manifest import probe_models as probe_live_models
 from taskpilot.solver_service import SolverCoordinator, deployment_manifest, owner_plan
 from test_molt_runtime import backend
-from test_runtime_protocols import builder, example
+import offline_example as builder
 
 
 @pytest.fixture
@@ -405,7 +405,7 @@ def test_external_eight_tp4_engines_attach_while_gpu_resources_are_already_busy(
 
 def test_owner_module_cli_dry_run_validates_without_connecting(example, tmp_path, monkeypatch, capsys):
     from taskpilot import runner, solver_service
-    from test_external_solver_config import cli_args
+    from round_inputs import cli_args
     config = runner.build_config(runner.parser().parse_args(cli_args(example, tmp_path / 'unused-run')))[1]
     path = tmp_path / 'config.json'
     path.write_bytes(encode(config))

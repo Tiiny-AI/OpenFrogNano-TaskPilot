@@ -62,7 +62,7 @@ def test_disabled_post_omitted_prompt_and_post_transport_failure_do_not_block(di
     result, seen = disabled_post['run']({1: 3}, failure='post_review')
     assert result['target_met']
     assert [s[0] for s in seen] == ['pre_review']
-    assert result['teacher_admission']['dispatched'] == 2
+    assert result['teacher_admission']['dispatched'] == 5
 
 
 def test_disabled_post_keeps_pre_review_infrastructure_failure(disabled_post):
@@ -108,11 +108,11 @@ def test_disabled_post_keeps_pre_repair_validation_and_counterexample_regression
     result, seen = disabled_post['run']({2: 3}, {('pre_review', 1): 'defect'}, pre_budget=1)
     assert result['target_met'] and result['selected'][0]['revision'] == 2
     assert result['quality_repair_calls'] == 1 and result['refinement_calls'] == 0
-    assert [s[0] for s in seen] == ['pre_review']
+    assert [s[0] for s in seen] == ['pre_review','pre_review']
     assert disabled_post['replays'] == [(1, 'pre_review'), (2, 'repair-regression')]
     rows = result['results'][0]['revisions']
     assert rows[-1]['validation'] and rows[-1]['repair_regression']['gold_failed'] is False
-    assert rows[-1]['pre_review']['decision'] == 'skipped_after_repair'
+    assert rows[-1]['pre_review']['decision'] == 'clean'
     assert rows[-1]['post_review']['decision'] == 'disabled'
     assert rows[-1]['post_review_repairs'] == 0
 
@@ -131,7 +131,7 @@ def test_disabled_post_does_not_bypass_baseline_gold_validation(disabled_post):
     assert result['results'][0]['error']['kind'] == 'invalid_task'
 
 
-@pytest.mark.parametrize('enabled', [True, None])
+@pytest.mark.parametrize('enabled', [True])
 def test_enabled_or_legacy_omitted_post_still_runs_post_review(post_round, enabled):
     if enabled is not None:
         post_round['config']['quality']['post_review_enabled'] = enabled

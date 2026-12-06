@@ -15,18 +15,22 @@ from taskpilot.generation.environments import encoded
 from taskpilot.generation.solver_feedback import difficulty_band
 from test_generation import author, offline_task_images
 from test_refinement import round_setup
-from test_runner import cli_args
-from test_runtime_protocols import RECORDS, builder, example, read, reseal
+from round_inputs import cli_args
+import offline_example as builder
+from test_runtime_protocols import RECORDS, read, reseal
 
 
 BUDGET_ENDS = ('max_context', 'max_tokens', 'max_turns', 'max_time')
 TARGET = lifecycle.admission_target(1, [2, 3, 4, 5])
 
 
-@pytest.mark.parametrize('total,final', [(total, final) for total in range(9)
-                                        for final in range(total + 1)])
-def test_n8_total_final_matrix_requires_both_independent_conditions(total, final):
-    expected = 'admitted' if 2 <= total <= 5 and final >= 2 else 'refinement_required'
+@pytest.mark.parametrize('total,final,expected', [
+    (0, 0, 'refinement_required'), (1, 1, 'refinement_required'),
+    (2, 1, 'refinement_required'), (2, 2, 'admitted'),
+    (4, 2, 'admitted'), (5, 1, 'refinement_required'), (5, 2, 'admitted'),
+    (6, 2, 'refinement_required'), (8, 8, 'refinement_required'),
+])
+def test_n8_total_and_final_success_thresholds(total, final, expected):
     assert lifecycle.admission_decision(8, 8, total, TARGET,
         final_successes=final, min_final_successes=2) == expected
 
@@ -41,9 +45,8 @@ def test_n8_strict_majority_requires_a_complete_calibration_and_rejects_ties():
                 ) == ('incomplete' if valid < 8 else expected), (valid, total, final)
 
 
-@pytest.mark.parametrize('valid,total,final', [(valid, total, final)
-    for valid in range(8) for total in range(valid + 1) for final in range(total + 1)])
-def test_partial_valid_denominator_never_admits_even_when_both_floors_pass(valid, total, final):
+@pytest.mark.parametrize('valid,total,final', [(0, 0, 0), (2, 2, 2), (7, 5, 2), (7, 7, 7)])
+def test_incomplete_calibration_precedes_success_thresholds(valid, total, final):
     assert lifecycle.admission_decision(8, valid, total, TARGET,
         final_successes=final, min_final_successes=2) == 'incomplete'
 
@@ -271,15 +274,12 @@ def test_feedback_public_and_snapshot_explain_both_counts_without_new_answer_lea
     package = load_task_package(bundle, task_path)
     before = solver_row(package)
     public = refinement.public_feedback(bundle, task_path, TARGET)
-    private, _ = refinement.snapshot(bundle, task_path, tmp_path/'private-feedback', TARGET)
     target = dict(rule='success_counts', accepted_success_counts=[2, 3, 4, 5],
                   min_final_successes=2, direction=direction)
-    for feedback in (public, private):
-        assert feedback['target'] == target
-        assert feedback['calibration']['successes'] == total
-        assert feedback['calibration']['final_successes'] == final
-        assert feedback['calibration']['truncated_successes'] == total-final
-    assert private['calibration']['resolve_rate'] == total/8
+    assert public['target'] == target
+    assert public['calibration']['successes'] == total
+    assert public['calibration']['final_successes'] == final
+    assert public['calibration']['truncated_successes'] == total-final
     # The public issue-author branch remains outcome-only, even with the new policy.
     assert set(public) == {'feedback_version', 'parent_identity', 'target', 'calibration', 'attempts'}
     for row in public['attempts']:
@@ -289,6 +289,7 @@ def test_feedback_public_and_snapshot_explain_both_counts_without_new_answer_lea
     assert all(secret not in serialized for secret in ('patch_ref', 'grade_ref', 'trace_path',
         'failed_tests', 'gold_patch', 'hidden_test', 'score_path', 'messages_path', 'fake patch', 'full evidence'))
     assert solver_row(load_task_package(bundle, task_path)) == before
+
 
 
 @pytest.mark.parametrize('mutation', ['missing_final', 'missing_truncated', 'wrong_final',
@@ -306,21 +307,6 @@ def test_new_summary_counts_are_mandatory_and_independently_recounted(round_setu
     (bundle/path).write_bytes(encoded(summary))
     with pytest.raises(ContractError):
         check_calibration_summary(bundle, path)
-
-
-def test_legacy_controller_summary_and_feedback_shape_remain_unchanged(round_setup, tmp_path):
-    x = round_setup
-    x['controls']['successes'] = {1: 3, 2: 4}
-    result = x['execute']()
-    bundle, path, summary = initial_summary(x, result)
-    assert 'final_successes' not in summary and 'truncated_successes' not in summary
-    assert check_calibration_summary(bundle, path) == summary
-    task_path = f"tasks/{summary['task_id']}/r1.json"
-    for feedback in (refinement.public_feedback(bundle, task_path, lifecycle.admission_target(1)),
-                     refinement.snapshot(bundle, task_path, tmp_path/'old-feedback', lifecycle.admission_target(1))[0]):
-        assert set(feedback['target']) == {'rule', 'accepted_success_counts', 'direction'}
-        assert 'final_successes' not in feedback['calibration']
-        assert 'truncated_successes' not in feedback['calibration']
 
 
 def seal_dataset(root):

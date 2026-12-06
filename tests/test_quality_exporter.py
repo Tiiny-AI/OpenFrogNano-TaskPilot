@@ -42,6 +42,13 @@ def review(tmp_path, monkeypatch):
     parameters = dict(cwd=str(repo), base_commit=git(repo, 'rev-parse', 'HEAD').decode().strip(),
         artifact_directory=str(output), input_directory=str(inputs),
         input_manifest_sha256=hashlib.sha256((inputs / 'input-manifest.json').read_bytes()).hexdigest())
+    from taskpilot.generation import next_protocol
+    from taskpilot.generation.data_pipeline import submission_spec
+    cid = 'C' + 'a'*12 + '-001'
+    parameters.update(artifact_submission=submission_spec('quality', {'current_statement_ids':[cid]},
+        input_manifest_sha256=parameters['input_manifest_sha256']), next_protocol_source=Path(next_protocol.__file__).read_text())
+    (output/'review.json').write_text(json.dumps(dict(verdict='clean', requirements=[dict(statement_id=cid,
+        explanation='Fixture requirement.')], findings=[])))
     return dict(repo=repo, inputs=inputs, output=output, journal=journal, parameters=parameters)
 
 
@@ -58,16 +65,15 @@ def prepared(review):
 
 def test_clean_review_exports_only_sha_bound_text_and_preserves_repository(review):
     x = review
-    (x['output'] / 'counterexample.py').write_text('def test_regression():\n    assert False\n')
     index = (x['repo'] / '.git/index').read_bytes()
     source = (x['repo'] / 'source.py').read_bytes()
     result = quality_exporter.collect(x['parameters'])
     assert result['status'] == 'exported'
     assert result['input_access'] == dict(readonly_mount=False, verified_files=2)
-    assert {item['name'] for item in result['files']} == {'review.json', 'counterexample.py'}
+    assert {item['name'] for item in result['files']} == {'review.json'}
     for item in result['files']:
         raw = base64.b64decode(item['content_b64'], validate=True)
-        assert raw == (x['output'] / item['name']).read_bytes()
+        assert json.loads(raw)['verdict'] == 'clean'
         assert hashlib.sha256(raw).hexdigest() == item['sha256']
     assert (x['repo'] / '.git/index').read_bytes() == index
     assert (x['repo'] / 'source.py').read_bytes() == source

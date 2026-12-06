@@ -24,9 +24,9 @@ from taskpilot.generation.environments import encoded
 def quality_config():
     # Historical protocol coverage uses a synthetic fixture, not a retired model prompt.
     prompt = Path(__file__).parent/'fixtures/reviewer-protocol.json'
-    return dict(enabled=True, refinement_check_enabled=True, max_repairs=1, reviewer=None, prompts={
+    return dict(enabled=True, post_review_enabled=True, refinement_check_enabled=True, max_repairs=1, reviewer=None, prompts={
         name: dict(path=str(prompt), sha256=hashlib.sha256(prompt.read_bytes()).hexdigest())
-        for name in ['pre_review', 'post_review', 'repair', 'refinement_check']})
+        for name in ['pre_review', 'post_review', 'refinement_check']})
 
 
 def review_report(identity, statement, verdict='clean', kind='gold_error'):
@@ -46,7 +46,7 @@ def metadata(files):
 
 @pytest.fixture
 def quality_bundle(author, tmp_path):
-    from taskpilot.generation.exporter import collect
+    from round_inputs import fixture_export as collect
     from taskpilot.generation.bundle import decode_export
     repo, output, params = author
     from taskpilot.generation.config import load_config
@@ -71,102 +71,6 @@ def test_snapshot_binds_all_private_inputs_and_does_not_expand_solver(quality_bu
     assert (x['root']/x['path']).read_bytes() == before
     row = json.dumps(solver_row(package))
     assert all(secret not in row for secret in ['gold_patch', 'counterexample', 'quality-report', 'hidden_test', 'requirement_quote'])
-
-
-@pytest.mark.parametrize('mutation', ['task_sha256', 'grading_sha256', 'gold_patch_sha256', 'solver_patch_sha256', 'input_manifest_sha256'])
-def test_report_rejects_binding_mismatch(mutation):
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity, 'Return two.')
-    report['binding'] = dict(identity, **{mutation: 'e'*64})
-    with pytest.raises(ContractError, match='binding mismatch'):
-        quality.parse_report(metadata({'review.json': encoded(report)}), identity, 'Return two.', 'Return two.')
-
-
-def test_report_rejects_invented_requirements_and_unsupported_counterexample():
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity, 'Return two.', 'defect')
-    files = {'review.json': encoded(report)}
-    with pytest.raises(ContractError, match='declaration/artifact'):
-        quality.parse_report(metadata(files), identity, 'Return two.', 'Return two.')
-    report['findings'][0]['requirement_quote'] = 'Support a new API never requested.'
-    files.update({'review.json': encoded(report), 'counterexample.py': b'def test_case():\n    assert False\n'})
-    with pytest.raises(ContractError, match='outside the statement'):
-        quality.parse_report(metadata(files), identity, 'Return two.', 'Return two.')
-
-
-def test_clean_report_may_leave_unused_counterexample_artifact():
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity, 'Return two.')
-    files = {'review.json': encoded(report),
-             'counterexample.py': b'def test_case():\n    assert True\n'}
-    accepted, exported = quality.parse_report(metadata(files), identity, 'Return two.', 'Return two.')
-    assert accepted['verdict'] == 'clean' and accepted['counterexample'] is None
-    assert 'counterexample.py' in exported
-
-
-def test_report_anchors_literal_quotes_across_markdown_line_wrapping():
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    statement = ('* `load(path)` returns parsed data\n'
-                 '  without requiring a loader.\n'
-                 '* It still raises `ConfigError` for the invalid cases above.')
-    flattened = ('`load(path)` returns parsed data without requiring a loader.')
-    report = review_report(identity, flattened)
-    accepted, _ = quality.parse_report(metadata({'review.json': encoded(report)}), identity,
-                                       statement, statement)
-    assert accepted['requirements'][0]['quote'] == flattened
-    # A finding quote follows the same normalized anchoring rule.
-    finding_report = review_report(identity, flattened, 'defect', 'contradiction')
-    accepted, _ = quality.parse_report(metadata({'review.json': encoded(finding_report)}), identity,
-                                       statement, statement)
-    assert accepted['findings'][0]['requirement_quote'] == flattened
-    # Normalization must not turn a paraphrase into an anchored requirement.
-    paraphrase = review_report(identity, 'It returns a dictionary instead.')
-    with pytest.raises(ContractError, match='not anchored'):
-        quality.parse_report(metadata({'review.json': encoded(paraphrase)}), identity,
-                             statement, statement)
-
-
-def test_review_collector_enforces_clean_checkout_and_snapshot(quality_bundle, tmp_path):
-    x = quality_bundle
-    repo = x['repo']
-    git(repo, 'reset', '--hard', x['params']['base_commit'])
-    git(repo, 'clean', '-fd')
-    package = load_task_package(x['root'], x['path'])
-    inputs, out = tmp_path/'input', tmp_path/'review-output'
-    identity, ref = quality.snapshot(x['root'], x['path'], inputs, package.task['problem_statement'])
-    out.mkdir()
-    (out/'review.json').write_bytes(encoded(review_report(identity, package.task['problem_statement'])))
-    params = dict(cwd=str(repo), base_commit=x['params']['base_commit'], input_directory=str(inputs),
-                  artifact_directory=str(out), input_manifest_sha256=ref['sha256'])
-    assert quality_exporter.collect(params)['status'] == 'exported'
-    with pytest.raises(ValueError, match='actual read-only'):
-        quality_exporter.collect(dict(params, require_readonly_mount=True))
-    (repo/'lib/__init__.py').write_text('value = 99\n')
-    with pytest.raises(ValueError, match='modified repository'):
-        quality_exporter.collect(params)
-    git(repo, 'reset', '--hard', x['params']['base_commit'])
-    (inputs/'original-statement.md').write_text('tampered')
-    with pytest.raises(ValueError, match='digest'):
-        quality_exporter.collect(params)
-
-
-@pytest.mark.parametrize('bad', ['extra', 'symlink', 'directory'])
-def test_review_collector_output_whitelist(quality_bundle, tmp_path, bad):
-    x = quality_bundle
-    git(x['repo'], 'reset', '--hard', x['params']['base_commit']); git(x['repo'], 'clean', '-fd')
-    inputs, out = tmp_path/'input', tmp_path/'review-output'
-    _, ref = quality.snapshot(x['root'], x['path'], inputs, 'Expose value two.')
-    out.mkdir(); (out/'review.json').write_text('{}')
-    if bad == 'extra': (out/'test.log').write_text('not evidence')
-    elif bad == 'symlink': (out/'counterexample.py').symlink_to(out/'review.json')
-    else: (out/'counterexample.py').mkdir()
-    with pytest.raises(ValueError):
-        quality_exporter.collect(dict(cwd=str(x['repo']), base_commit=x['params']['base_commit'],
-            input_directory=str(inputs), artifact_directory=str(out), input_manifest_sha256=ref['sha256']))
 
 
 class LocalClient:
@@ -338,17 +242,16 @@ def review_transport(x, *, verdicts=None, failure=None):
         identity['input_manifest_sha256'] = manifest_sha
         statement = (inputs/'parent/problem_statement.md').read_text()
         verdict = verdicts.get((stage, identity['task_revision']), 'clean')
+        from round_inputs import submitted
+        from test_quality_review import model_report
         kind = 'requirement_drift' if stage == 'refinement_check' else 'test_gap'
-        report = review_report(identity, statement, verdict, kind)
-        if report['counterexample'] and identity['task_revision'] > 1:
-            name = 'tests/test_taskpilot_quality_r%d.py' % identity['task_revision']
-            report['counterexample'] = dict(test_file=name, test_ids=[name + '::test_case'])
+        spec = body['artifact_submission']
+        report = model_report(statement, verdict=verdict, kind=kind)
         files = {'review.json': encoded(report)}
-        if report['counterexample']:
+        if report.get('counterexample'):
             files['counterexample.py'] = b'def test_case():\n    from lib import value\n    assert value == 2\n'
         seen.append((stage, identity, deepcopy(body)))
-        return dict(results=[dict(task_id=episode, success=True, completed=True, partial=False,
-            metadata=dict(metadata(files), last_model_response=dict(content='{"status":"ready_for_export"}')))])
+        return submitted(episode, spec, files)
     return transport, seen
 
 
@@ -415,7 +318,7 @@ def test_full_round_reviews_success_before_admission_and_refinement(round_setup)
     assert result['target_met'] and result['rollouts_dispatched'] == 8
     assert [s[0] for s in seen] == ['pre_review','post_review']
     assert seen[1][1]['solver_patch_sha256']
-    assert result['teacher_admission']['dispatched'] == 3
+    assert result['teacher_admission']['dispatched'] == 6
     assert result['quality_review_calls'] == 2 and result['quality_repair_calls'] == 0
     assert result['teacher_admission']['active'] == result['window']['final_inflight'] == 0
 
@@ -424,8 +327,9 @@ def test_post_review_unsupported_rejection_never_repairs_or_refines(round_setup,
     x = round_setup; configure_round(x)
     x['controls']['successes'] = {1:4}
     transport, seen = review_transport(x, verdicts={('post_review',1):'defect'})
-    async def replay(*args, **kwargs):
-        return dict(status='complete', decision='rejected', gold_failed=False, solver_failed=False)
+    async def replay(self, folder, task_path, report, *args, **kwargs):
+        return dict(status='complete', decision='rejected', gold_failed=False, solver_failed=False,
+                    counterexample_tests=[report['counterexample']['test_file']+'::test_case'])
     monkeypatch.setattr(quality.QualityGate, 'replay', replay)
     result = execute_round(x, transport)
     assert not result['admitted'] and result['refinement_calls'] == result['quality_repair_calls'] == 0
@@ -473,170 +377,20 @@ def test_first_success_uses_configured_seed_order_not_summary_sort(round_setup):
     assert quality.first_success(Path(chosen['bundle_root']), chosen['task_path'], list(range(42,50)))['attempt']['seed'] == 42
 
 
-@pytest.mark.parametrize('policy', ['admit', 'second_defect', 'defect_after_refinement',
-    'validation_failed', 'regression_failed', 'regression_incomplete', 'post_defect', 'curriculum'])
-@pytest.mark.parametrize('independent', [False, True])
-@pytest.mark.parametrize('max_repairs', [1, 2])
-def test_repair_is_revalidated_then_calibrated_without_another_pre_review(round_setup, monkeypatch, policy, independent, max_repairs):
-    from taskpilot.validation.executable import ExecutableValidator
-    x = round_setup; config = configure_round(x)
-    config['refinement']['max_revisions'] = 2 if policy == 'defect_after_refinement' else 1
-    config['quality']['max_repairs'] = max_repairs
-    config['quality']['max_post_review_repairs'] = 0
-    configure_stage_efforts(x, config, independent)
-    author = json.loads(x['gen_path'].read_text())['generation']
-    x['controls']['successes'] = {2:0, 3:4, 4:4} if policy == 'defect_after_refinement' else {2:4}
-    if policy == 'validation_failed':
-        x['controls']['fault'] = 'validation'
-    if policy == 'curriculum':
-        x['controls']['successes'] = {2:8}
-    verdicts = {('pre_review',1):'defect'}
-    if policy != 'admit':
-        verdicts[('pre_review', 3 if policy == 'defect_after_refinement' else 2)] = 'defect'
-    if policy == 'post_defect':
-        verdicts[('post_review', 2)] = 'defect'
-    wrapped, seen = review_transport(x, verdicts=verdicts)
-    source = b'def test_case():\n    from lib import value\n    assert value == 2\n'
-    replays = []
-    async def replay(self, folder, task_path, report, raw, name, **kwargs):
-        replays.append((load_task_package(folder/'bundle', task_path).task['revision'], name))
-        if name == 'repair-regression' and policy == 'regression_incomplete':
-            return dict(status='incomplete', decision='incomplete')
-        return dict(status='complete', decision='repairable', gold_failed=False, solver_failed=False,
-                    supported_test_gap=True) | (dict(gold_failed=True) if
-                        name == 'repair-regression' and policy == 'regression_failed' else {})
-    monkeypatch.setattr(quality.QualityGate, 'replay', replay)
-    async def transport(author_config, body, episode):
-        review = any(episode.endswith('-' + s) for s in
-            ['pre_review', 'post_review', 'refinement_check'])
-        expected = 'low' if review and not independent else 'high'
-        assert body['reasoning_effort'] == expected
-        assert author_config['generation']['reasoning']['effort'] == expected
-        if independent:
-            assert body['model'] == ('deepseek-flash' if review else author['request_model'])
-            assert body.get('model_api_key_env') == ('DEEPSEEK_API_KEY' if review else author.get('credential_env'))
-            assert body.get('thinking') == (True if review else author.get('thinking'))
-        if not episode.endswith('-quality-repair'):
-            return await wrapped(author_config, body, episode)
-        inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
-        parent = json.loads((inputs/'parent/task.json').read_text())
-        candidate = json.loads((inputs/'parent/generation/candidate.json').read_text())
-        counter = json.loads((inputs/'review.json').read_text())['counterexample']
-        candidate['hidden_test_files'].append(counter['test_file'])
-        # A second repair must build on the current parent, preserving the
-        # first repair and any intervening full refinement.
-        package = load_task_package(inputs/'parent', 'task.json')
-        old = {'problem_statement.md': parent['problem_statement'].encode(),
-            'implementation.patch': (inputs/'parent'/package.gold['patch']['path']).read_bytes(),
-            'hidden-tests.patch': (inputs/'parent'/package.grading['hidden_test_patch']['path']).read_bytes()}
-        old.update({'candidate.json': encoded(candidate), 'hidden-tests.patch': old['hidden-tests.patch'] + quality.counterexample_patch(counter, source)})
-        return dict(results=[dict(task_id=episode, success=True, completed=True, partial=False,
-            metadata=dict(metadata(old), last_model_response=dict(content='{"status":"ready_for_export"}')))])
-    async def validator(folder, task_path):
-        bundle = folder/'bundle'
-        package = load_task_package(bundle, task_path)
-        if 'hidden_test_files' in package.grading and 'authored_tests' not in package.grading:
-            fixed = package.grading['p2p_tests']
-            tests = list(json.loads((bundle/'generation/candidate.json').read_text())['requirements_coverage'][0]['tests'])
-            candidate = json.loads((bundle/'generation/candidate.json').read_text())
-            tests += [name + '::test_case' for name in candidate['hidden_test_files']
-                      if Path(name).name.startswith('test_taskpilot_quality')]
-            baseline = {t:'pass' for t in fixed} | {t:'fail' for t in tests}
-            gold = {t:'pass' for t in [*fixed,*tests]}
-            grader = SimpleNamespace(root=bundle, package=package, task_path=task_path)
-            executable = ExecutableValidator(grader)
-            finalized = executable.classify(baseline, gold)
-            jobs = {mode:dict(report=dict(tests=[dict(test_id=t,outcome=v) for t,v in values.items()], logs=[]))
-                    for mode,values in [('baseline',baseline),('gold',gold)]}
-            sha = hashlib.sha256((bundle/package.task['grading_ref']['path']).read_bytes()).hexdigest()
-            executable.finalize(finalized,jobs,sha)
-        return await x['validator'](folder, task_path)
-    result = execute_round(x, transport, validator)
-    second_repair = policy == 'defect_after_refinement' and max_repairs > 1
-    assert result['quality_repair_calls'] == 1 + second_repair
-    assert result['refinement_calls'] == (policy == 'defect_after_refinement')
-    revisions = result['results'][0]['revisions']
-    assert [r['quality_repairs'] for r in revisions] == [0,1] + ([1] if policy == 'defect_after_refinement' else []) + ([2] if second_repair else [])
-    if policy in {'validation_failed', 'regression_failed', 'regression_incomplete'}:
-        assert not result['admitted'] and result['rollouts_dispatched'] == 0
-        assert [s[0] for s in seen] == ['pre_review']
-        assert not any('calibration' in row for row in revisions)
-        assert 'pre_review' not in revisions[-1]
-        assert result['results'][0]['state'] == ('incomplete' if policy == 'regression_incomplete' else 'discarded')
-        assert result['results'][0]['error']['kind'] == {
-            'validation_failed': 'invalid_task', 'regression_failed': 'quality_rejection',
-            'regression_incomplete': 'infra_error'}[policy]
-        assert [name for _, name in replays] == (['pre_review'] if policy == 'validation_failed'
-                                               else ['pre_review', 'repair-regression'])
-        return
-    for row in revisions:
-        if 'repair_regression' in row:
-            assert row['pre_review'] == dict(decision='skipped_after_repair')
-            assert row['validation'] and 'calibration' in row
-    assert [rev for rev, name in replays if name == 'repair-regression'] == [2] + ([4] if second_repair else [])
-    if policy in {'post_defect', 'curriculum'}:
-        assert not result['admitted'] and result['rollouts_dispatched'] == 8
-        assert [s[0] for s in seen] == (['pre_review', 'post_review'] if policy == 'post_defect' else ['pre_review'])
-        if policy == 'post_defect':
-            assert result['results'][0]['error']['kind'] == 'quality_rejection'
-            assert result['results'][0]['error']['phase'] == 'post_review'
-        else:
-            assert result['results'][0]['error'] is None
-            assert revisions[-1]['tier'] == 'curriculum'
-            retained = json.loads(next((x['output']/'curriculum').glob('*.json')).read_text())
-            assert retained['pre_review']['decision'] == 'skipped_after_repair'
-        return
-    if policy != 'defect_after_refinement' or second_repair:
-        assert result['target_met'], result['results']
-        assert result['selected'][0]['revision'] == (4 if second_repair else 2)
-        assert result['rollouts_dispatched'] == (16 if second_repair else 8)
-        assert [s[0] for s in seen] == (['pre_review','refinement_check','pre_review','post_review']
-                                      if second_repair else ['pre_review','post_review'])
-        assert [r['difficulty_round'] for r in revisions] == ([1,1,2,2] if second_repair else [1,1])
-        assert result['teacher_admission']['dispatched'] == (8 if second_repair else 4)
-        if second_repair:
-            root = Path(revisions[-1]['bundle_root'])
-            package = load_task_package(root, revisions[-1]['task_path'])
-            records = {ref['path'] for ref in package.provenance['records']}
-            assert {'quality-repair/review.json', 'quality-repair/r4/review.json'} <= records
-            assert (root/'quality-repair/review.json').read_bytes() != (root/'quality-repair/r4/review.json').read_bytes()
-    else:
-        assert not result['admitted']
-        assert result['results'][0]['error']['kind'] == 'quality_rejection'
-        assert result['rollouts_dispatched'] == (8 if policy == 'defect_after_refinement' else 0)
-        assert revisions[-1]['revision'] == (3 if policy == 'defect_after_refinement' else 2)
-        if policy == 'defect_after_refinement':
-            root = Path(revisions[-1]['bundle_root'])
-            package = load_task_package(root, revisions[-1]['task_path'])
-            assert any(ref['path'].startswith('quality-repair/') for ref in package.provenance['records'])
-    assert json.loads((x['output']/'prepared.json').read_text())['grader_resource_scopes'][0]['max_revisions'] == config['refinement']['max_revisions'] + max_repairs
-
-
 def test_zero_repair_budget_rejects_defect_without_dispatching_repair(round_setup, monkeypatch):
     x = round_setup; config = configure_round(x)
     config['quality']['max_repairs'] = 0
     x['run_path'].write_bytes(encoded(config))
     transport, seen = review_transport(x, verdicts={('pre_review', 1): 'defect'})
-    async def replay(*args, **kwargs):
-        return dict(status='complete', decision='repairable', gold_failed=False, solver_failed=False)
+    async def replay(self, folder, task_path, report, *args, **kwargs):
+        return dict(status='complete', decision='repairable', gold_failed=False, solver_failed=False,
+                    counterexample_tests=[report['counterexample']['test_file']+'::test_case'])
     monkeypatch.setattr(quality.QualityGate, 'replay', replay)
     result = execute_round(x, transport)
     assert not result['admitted']
     assert result['quality_repair_calls'] == result['rollouts_dispatched'] == 0
     assert result['results'][0]['error']['kind'] == 'quality_rejection'
     assert [s[0] for s in seen] == ['pre_review']
-
-
-def test_parent_statement_quotes_are_allowed_only_when_supplied():
-    identity = dict(task_id='task', task_revision=3, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity, 'Intermediate clarification.', 'defect', 'requirement_drift')
-    exported = metadata({'review.json': encoded(report)})
-    with pytest.raises(ContractError, match='anchored'):
-        quality.parse_report(exported, identity, 'Current requirement.', 'Root requirement.')
-    accepted, _ = quality.parse_report(exported, identity, 'Current requirement.', 'Root requirement.',
-                                     parent_statement='Intermediate clarification.', stage='refinement_check')
-    assert accepted['verdict'] == 'defect'
 
 
 def test_frozen_quality_prompt_cannot_change_between_chains(round_setup, tmp_path):
@@ -724,15 +478,6 @@ def test_scoped_grader_loads_complete_audit_resources(quality_bundle, tmp_path):
     assert b'test_scope' in baseline.hidden_patch
 
 
-@pytest.mark.parametrize('raw', [b'  \n', b'def bad syntax', b'\xff', b'\x00'])
-def test_malformed_counterexample_is_invalid_not_executable(raw):
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity,'Requirement.','defect')
-    with pytest.raises(ContractError, match='[Cc]ounterexample'):
-        quality.parse_report(metadata({'review.json':encoded(report),'counterexample.py':raw}), identity,'Requirement.','Requirement.')
-
-
 @pytest.mark.parametrize('source', [b'def test_case():\n    assert True\n', b'def test_case():\n    assert True',
                                    b'def test_case():\r\n    assert True\r\n', b'def test_case():\r    assert True\r'])
 @pytest.mark.parametrize('path', ['tests/test_taskpilot_quality_case.py',
@@ -787,10 +532,11 @@ def test_seed_bank_is_teacher_only_and_selected_deterministically(round_setup, t
     initial = candidates[0]/'initial'
     selection = json.loads((initial/'seed-selection.json').read_text())
     assert selection['seed_id'] == 'seed-1' and selection['environment_id'] == environment_id
-    request = json.loads((initial/'request.json').read_text())
-    assert 'SEED_TASK_JSON' in request['tasks'][0]['prompt']
-    assert 'SEED TASK REFERENCE' in request['system_prompt']
-    assert 'seed-1' in request['tasks'][0]['prompt']
+    seed_input = json.loads((initial/'data-pipeline/issue/input/seed.json').read_text())
+    assert seed_input['seed_id'] == 'seed-1'
+    assert 'p2p_tests' not in seed_input and 'hidden_test_files' not in seed_input
+    for role in ('tests', 'gold'):
+        assert not (initial/'data-pipeline'/role/'input/seed.json').exists()
 
 
 def test_clean_too_easy_task_is_retained_as_curriculum(round_setup, tmp_path, monkeypatch):
@@ -827,6 +573,7 @@ def test_clean_too_easy_task_is_retained_as_curriculum(round_setup, tmp_path, mo
 
 def test_quality_episodes_share_g_without_releasing_w(round_setup):
     x = round_setup; config = configure_round(x)
+    x['controls']['distinct_patches'] = True
     config['execution'].update(max_inflight_tasks=2,max_teacher_episodes=1)
     config['admission']['target_task_count'] = 2
     x['run_path'].write_bytes(encoded(config))
@@ -849,44 +596,12 @@ def test_quality_episodes_share_g_without_releasing_w(round_setup):
     result = asyncio.run(run_stopped(x['gen_path'],x['run_path'],x['output'],after=2,transport=transport,validator=x['validator']))
     assert result['target_met'] and result['initial_tasks'] >= 2
     # Normal window refill can admit a surplus chain before the second result;
-    # every dispatched chain still has exactly initial + pre + post episodes.
+    # each completed chain has four authoring episodes and two reviews.
     assert len(seen) == 2 * result['initial_tasks']
     assert result['window']['peak'] == 2
     assert result['teacher_admission']['peak_active'] == peak == 1
-    assert result['teacher_admission']['dispatched'] == 3 * result['initial_tasks']
+    assert result['teacher_admission']['dispatched'] == 6 * result['initial_tasks']
     assert result['teacher_admission']['active'] == result['window']['final_inflight'] == active == 0
-
-
-@pytest.mark.parametrize('path', ['tests/unit tests/test_taskpilot_quality_case.py',
-    'package/tests/test_taskpilot_quality_case.py'])
-def test_counterexample_accepts_grader_compatible_paths(path):
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity,'Requirement.','defect')
-    report['counterexample'] = dict(test_file=path, test_ids=[path + '::test_case'])
-    accepted, _ = quality.parse_report(metadata({'review.json': encoded(report),
-        'counterexample.py': b'def test_case():\n    assert True\n'}),identity,'Requirement.','Requirement.')
-    assert accepted['counterexample']['test_file'] == path
-
-
-@pytest.mark.parametrize('path', ['tests/子目录/test_taskpilot_quality_case.py',
-    'tests/test_taskpilot_quality_"case".py'])
-def test_counterexample_rejects_paths_the_existing_grader_cannot_decode(quality_bundle, path):
-    from jsonschema import Draft202012Validator
-    from taskpilot.contracts.shapes import schema_document
-    identity = dict(task_id='task', task_revision=1, task_sha256='a'*64, grading_sha256='b'*64,
-                    gold_patch_sha256='c'*64, solver_patch_sha256=None, input_manifest_sha256='d'*64)
-    report = review_report(identity, 'Requirement.', 'defect')
-    report['counterexample'] = dict(test_file=path, test_ids=[path + '::test_case'])
-    source = b'def test_case():\n    assert True\n'
-    with pytest.raises(ContractError):
-        quality.parse_report(metadata({'review.json': encoded(report), 'counterexample.py': source}),
-                             identity, 'Requirement.', 'Requirement.')
-    assert not Draft202012Validator(schema_document('quality-report')).is_valid(report)
-    x = quality_bundle
-    with pytest.raises(ContractError, match='incompatible with the grader'):
-        quality.audit_bundle(x['root'], x['path'], x['root']/'quality-audits/rejected', report['counterexample'], source)
-    assert not (x['root']/'quality-audits/rejected').exists()
 
 
 @pytest.mark.parametrize('path', ['tests/test_taskpilot_quality_case.py',
@@ -974,9 +689,10 @@ def test_explicit_option_dispatches_inflight_repair_after_admission_event(round_
             admission.set()
         return await original_review(self, folder, task_path, stage, statement, **kwargs)
 
-    async def replay(*args, **kwargs):
+    async def replay(self, folder, task_path, report, *args, **kwargs):
         return dict(status='complete', decision='repairable', gold_failed=False,
-                    solver_failed=False, supported_test_gap=True)
+                    solver_failed=False, supported_test_gap=True,
+                    counterexample_tests=[report['counterexample']['test_file']+'::test_case'])
 
     async def repair(*args, **kwargs):
         repairs.append(args)
@@ -984,7 +700,7 @@ def test_explicit_option_dispatches_inflight_repair_after_admission_event(round_
 
     monkeypatch.setattr(quality.QualityGate, 'review', review)
     monkeypatch.setattr(quality.QualityGate, 'replay', replay)
-    monkeypatch.setattr(quality.QualityGate, 'repair', repair)
+    monkeypatch.setattr(round_module.data_pipeline.IssueFirstPipeline, 'repair', repair)
     round_module.prepare(x['gen_path'], x['run_path'], x['output'], selection_seed=17)
     result = asyncio.run(asyncio.wait_for(round_module.run(
         x['gen_path'], x['run_path'], x['output'], transport=transport,
@@ -1029,7 +745,7 @@ def test_pending_pre_review_cannot_start_repair_after_admission_closes(round_set
                 release.set()
             return result
         monkeypatch.setattr(quality.QualityGate, 'review', review)
-        monkeypatch.setattr(quality.QualityGate, 'repair', repair)
+        monkeypatch.setattr(round_module.data_pipeline.IssueFirstPipeline, 'repair', repair)
         monkeypatch.setattr(round_module, 'write', write)
         round_module.prepare(x['gen_path'], x['run_path'], x['output'], selection_seed=17)
         async def stop_while_review_pending():

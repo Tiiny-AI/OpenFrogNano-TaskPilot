@@ -28,9 +28,7 @@ from taskpilot.adapters.molt_runtime import MoltRuntime, export_command
 def test_patch_bytes_survive_export_runtime_http_snapshot_and_git_apply(tmp_path, change, harness_transfer):
     copier = None
     if harness_transfer:
-        harness_root = Path(__file__).resolve().parents[2] / "harness/swe-harness"
-        if not (harness_root / "SOURCE_MANIFEST.json").is_file():
-            pytest.skip("External pinned swe-harness is not part of this checkout: " + str(harness_root))
+        harness_root = pytest.importorskip("openfrognano_swe_harness").harness_root()
         copier = harness_function(harness_root, "swebench/harness/docker_utils.py", "copy_to_container",
                                   dict(os=os, tarfile=tarfile, Path=Path, Container=object))
     repo = tmp_path / "repo"
@@ -90,7 +88,7 @@ def test_patch_bytes_survive_export_runtime_http_snapshot_and_git_apply(tmp_path
     assert rollout.error is None
 
     bundle = tmp_path / "grading-bundle"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/bundle", bundle)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "tests/fixtures/bundle", bundle)
 
     def apply_patch(received):
         assert received == patch

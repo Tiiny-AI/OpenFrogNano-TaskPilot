@@ -207,25 +207,6 @@ from test_generation import author, make_config
 from test_refinement import round_setup
 
 
-def test_generation_rejects_source_before_any_teacher_or_validator_call(author, tmp_path, monkeypatch):
-    from taskpilot.generation.pipeline import prepare, run
-    _, _, params = author
-    config = make_config(tmp_path, params)
-    root = tmp_path/'pipeline'
-    prepare(config, root)
-    stop = asyncio.Event()
-    async def rejected(endpoint, body):
-        stop.set()
-        return dict(check_version=1,key=body['key'],status='rejected',code='source_p2p_inventory_mismatch')
-    async def forbidden(*args):
-        pytest.fail('Bad source must not reach teacher or task validation')
-    monkeypatch.setattr('taskpilot.generation.source_check.check_remote',rejected)
-    result = asyncio.run(run(config,root,transport=forbidden,validator=forbidden,stop_event=stop))
-    assert result['generation_calls'] == 0 and not result['validated']
-    assert result['source_preflight']['remote_calls'] == 1
-    assert all(r['error']['code']=='source_p2p_inventory_mismatch' for r in result['results'])
-
-
 def test_round_source_rejection_uses_no_generation_or_rollout_budget(round_setup, monkeypatch):
     x = round_setup
     async def rejected(endpoint, body):

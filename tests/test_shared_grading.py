@@ -40,7 +40,7 @@ class StubClient:
 @pytest.fixture
 def adapter(tmp_path):
     root = tmp_path / "bundle"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/bundle", root)
+    shutil.copytree(Path(__file__).resolve().parents[1] / "tests/fixtures/bundle", root)
     def make(client):
         return HTTPGrader(root, "tasks/task-001/r1.json", client, tmp_path/"audit", dict(timeout_s=10, cpus=1, memory_mb=256))
     return make

@@ -11,11 +11,9 @@ import pytest
 from test_analysis import evidence, context_for
 from test_generation import author, offline_task_images
 from test_refinement import round_setup, run_stopped
-from test_runtime_protocols import example
 from test_seeds import seed
-from test_runner import cli_args
+from round_inputs import cli_args
 from taskpilot import runner
-from taskpilot.adapters.teacher_hermes import render_prompt
 from taskpilot.analysis.context import json_bytes, sha256
 from taskpilot.config import quality_reviewer
 from taskpilot.contracts import ContractError
@@ -59,17 +57,6 @@ def bind(round_setup, context_ref):
     return ref
 
 
-def test_seed_reference_and_global_guidance_coexist(evidence):
-    environment = dict(repository='repo', base_commit='abc', cwd='/testbed', initialization=[],
-        test_runner=dict(framework='pytest', default_command='pytest', result_parser='pytest'))
-    author_settings = dict(allowed_implementation_roots=['*'],
-        allowed_new_hidden_test_pattern='tests/test_taskpilot_*.py', allowed_categories=['bug_fix'])
-    prompt = dict(prompt_version='fixture', system='system',
-        user_template='{{ENVIRONMENT_JSON}}\n{{CREATION_REQUEST}}')
-    rendered = render_prompt(prompt, environment, dict(tests=['test_old']), author_settings,
-        seed=seed(), proposer_context=context_for(evidence))
-    assert 'SEED_TASK_JSON' in rendered['user'] and 'PROPOSER_CONTEXT_JSON' in rendered['user']
-    assert 'SEED TASK REFERENCE' in rendered['system'] and 'VALIDATION-INFORMED' in rendered['system']
 
 
 def test_absent_context_is_a_noop(tmp_path):
@@ -109,16 +96,12 @@ def test_context_only_reaches_initial_author_and_fresh_N_solver_isolated(round_s
     bind(x, context_ref)
     result = x['execute']()
     assert result['target_met'] and result['rollouts_dispatched'] == 16
-    initial = [body for _, body in x['calls'] if 'docker_volumes' not in body['tasks'][0]]
-    refined = [body for _, body in x['calls'] if 'docker_volumes' in body['tasks'][0]]
-    assert len(initial) == 1 and len(refined) == 1
-    assert 'PRIVATE_GLOBAL_DIAGNOSIS' in initial[0]['tasks'][0]['prompt']
-    assert 'unproven hypotheses' in initial[0]['system_prompt']
-    assert 'PROPOSER_CONTEXT_' not in refined[0]['tasks'][0]['prompt']
-    if context_ref.get('format') == 'markdown':
-        text = Path(context_ref['path']).read_text()
-        assert initial[0]['tasks'][0]['prompt'].endswith(text)
-        assert 'PROPOSER_CONTEXT_MARKDOWN\n# Solver analysis' in initial[0]['tasks'][0]['prompt']
+    for episode, body in x['calls']:
+        inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
+        context = inputs / 'proposer-context.json'
+        assert context.is_file() == episode.endswith('-r1-issue')
+        if context.exists():
+            assert 'PRIVATE_GLOBAL_DIAGNOSIS' in context.read_text()
     requests = x['runtime_instances'][0].requests
     assert len(requests) == 16
     for request in requests:
@@ -150,15 +133,17 @@ def test_global_context_not_reloaded_between_initial_chains(round_setup, context
     async def transport(config, body, identity):
         dispatch_load_counts.append(len(calls))
         response = await x['transport'](config, body, identity)
-        if 'docker_volumes' not in body['tasks'][0]:
+        if identity.endswith('-r1-issue'):
             Path(ref['path']).write_text('{"external":"changed after dispatch"}')
         return response
     result = asyncio.run(run_stopped(x['gen_path'], x['run_path'], x['output'], after=2,
         transport=transport, validator=x['validator']))
-    initial = [body for _, body in x['calls'] if 'docker_volumes' not in body['tasks'][0]]
+    initial = [body for episode, body in x['calls'] if episode.endswith('-r1-issue')]
     assert result['initial_tasks'] == 2
     assert len(initial) == 2
-    assert all('PRIVATE_GLOBAL_DIAGNOSIS' in b['tasks'][0]['prompt'] for b in initial)
+    for body in initial:
+        inputs = Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
+        assert 'PRIVATE_GLOBAL_DIAGNOSIS' in (inputs/'proposer-context.json').read_text()
     # Startup input validation can read again, but no chain may load guidance.
     assert dispatch_load_counts and set(dispatch_load_counts) == {len(calls)}
 

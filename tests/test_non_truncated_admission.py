@@ -14,8 +14,7 @@ from taskpilot.generation.solver_feedback import FeedbackPool, difficulty_band, 
 from test_generation import author, offline_task_images
 from test_mixed_admission import BUDGET_ENDS, TARGET, initial_summary, mixed_round
 from test_refinement import round_setup
-from test_runner import cli_args
-from test_runtime_protocols import example
+from round_inputs import cli_args
 
 
 @pytest.mark.parametrize('end', ['final', *BUDGET_ENDS])
@@ -104,14 +103,12 @@ def test_native_round_admission_uses_normal_passes_and_not_raw_total(round_setup
         assert picked['attempt']['seed'] == 42+raw-final
     else:
         public = refinement.public_feedback(bundle, f"tasks/{summary['task_id']}/r1.json", TARGET)
-        private, _ = refinement.snapshot(bundle, f"tasks/{summary['task_id']}/r1.json", x['output']/'rl-feedback', TARGET)
-        for feedback in [public, private]:
-            assert feedback['target']['success_metric'] == 'non_truncated'
-            assert feedback['target']['direction'] == ('below_target' if final < 2 else 'above_target')
-            assert feedback['calibration']['successes'] == final
-            assert sum(a['success'] for a in feedback['attempts']) == final
-            assert all(not a['success'] for a in feedback['attempts'] if a['end_reason'] in BUDGET_ENDS)
-        assert private['calibration']['resolve_rate'] == final/8
+        assert public['target']['success_metric'] == 'non_truncated'
+        assert public['target']['direction'] == ('below_target' if final < 2 else 'above_target')
+        assert public['calibration']['successes'] == final
+        assert sum(a['success'] for a in public['attempts']) == final
+        assert all(not a['success'] for a in public['attempts'] if a['end_reason'] in BUDGET_ENDS)
+
 
 
 @pytest.mark.parametrize('mutation', ['raw_in_successes', 'downgrade_metric', 'drop_metric', 'drop_diagnostic', 'wrong_raw'])

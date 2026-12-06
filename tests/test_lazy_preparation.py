@@ -8,7 +8,7 @@ import pytest
 from test_generation import author,make_config
 from test_refinement import round_setup,offline_task_images
 from taskpilot.contracts import ContractError
-from taskpilot.generation import pipeline,round
+from taskpilot.generation import round
 from taskpilot.generation.layout import candidate
 
 
@@ -25,20 +25,10 @@ def test_prepare_only_constant_directories_and_scope(round_setup):
     assert result['prepared_version']==2
     assert not {'candidates','grader_resource_roots'} & result.keys()
     scope=result['grader_resource_scopes'][0]
-    assert scope['run_id']=='fixture-generation' and scope['max_revisions']==4
+    assert scope['run_id']=='fixture-generation' and scope['max_revisions']==5
     assert not list((x['output']/'candidates').iterdir())
     options=json.loads((x['output']/'round-options.json').read_text())
     assert 'max_initial_tasks' not in options
-
-
-def test_generation_prepare_is_lazy_and_rejects_removed_budget(author,tmp_path):
-    path=make_config(tmp_path,author[2]);output=tmp_path/'prepared'
-    result=pipeline.prepare(path,output)
-    assert result['grader_resource_scopes'][0]['layout']=='taskpilot_generation'
-    assert not list((output/'candidates').iterdir())
-    config=json.loads(path.read_text());config['limits']={'max_initial_tasks':10000}
-    path.write_text(json.dumps(config))
-    with pytest.raises(ContractError):pipeline.prepare(path,tmp_path/'legacy')
 
 
 def test_full_round_replenishes_failed_initials_without_a_candidate_list(round_setup):
@@ -50,7 +40,7 @@ def test_full_round_replenishes_failed_initials_without_a_candidate_list(round_s
     calls=[]
     async def transport(config,body,identity):
         calls.append(identity)
-        if identity.endswith(('0001','0002','0003')):raise ConnectionError('discard once')
+        if identity.endswith(('0001-r1-issue','0002-r1-issue','0003-r1-issue')):raise ConnectionError('discard once')
         return await x['transport'](config,body,identity)
     async def exercise():
         return await asyncio.wait_for(round.run(x['gen_path'],x['run_path'],x['output'],
@@ -58,7 +48,7 @@ def test_full_round_replenishes_failed_initials_without_a_candidate_list(round_s
     result=asyncio.run(exercise())
     assert result['target_met'] and result['initial_tasks']==4
     assert result['refinement_calls']==1 and result['rollouts_dispatched']==16
-    assert result['automatic_retries']==0 and len(calls)==5
+    assert result['automatic_retries']==0 and len([call for call in calls if call.endswith('-issue')])==5
     task=result['selected'][0]['task_id']
     assert (x['output']/'candidates'/task/'revisions/r2/bundle').is_dir()
     assert not (x['output']/'candidates'/task/'revisions/r3').exists()

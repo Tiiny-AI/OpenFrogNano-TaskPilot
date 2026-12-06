@@ -12,29 +12,13 @@ import pytest
 from taskpilot import runner
 from taskpilot.contracts.dataset import check_calibration_summary, load_calibration_context
 from taskpilot.generation.environments import encoded
-from test_runtime_protocols import example
+from round_inputs import cli_args
 from test_generation import author, offline_task_images
 from test_refinement import round_setup
 
-WORKSPACE = Path(__file__).resolve().parents[2]
-DIRECTORY_SCRIPT = WORKSPACE/'runs/taskpilot/shared/prepare_directory.py'
-
-
-def directory_module():
-    if not DIRECTORY_SCRIPT.is_file():
-        pytest.skip('External workspace launcher is not part of this checkout: ' + str(DIRECTORY_SCRIPT))
-    spec=importlib.util.spec_from_file_location('prepare_directory_test',DIRECTORY_SCRIPT)
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    return module
-
-
-def cli_args(example,root):
-    return ['--run.dir',str(root),'--inputs.checkpoint',str(example/'model'),
-        '--inputs.environment_index',str(example/'dataset/environment-index.json'),
-        '--teacher.endpoint','http://teacher.test/v1','--teacher.request_model','fixture',
-        '--services.generator_url','http://generator.test:8000','--services.grader_url','http://grader.test:8001',
-        '--services.solver_url','http://solver.test:8002','--ray.router_url','http://127.0.0.1:8003',
-        '--pipeline.selection_seed','123']
+def prepare_directory(root):
+    for name in ('logs', 'evaluations', 'rollouts', 'pipeline/candidates'):
+        (root/name).mkdir(parents=True, exist_ok=False)
 
 
 def test_dry_run_derives_actor_capacity_without_side_effects(example,tmp_path,monkeypatch,capsys):
@@ -186,26 +170,16 @@ socket.create_connection=reject
 from taskpilot.runner import main
 raise SystemExit(main(sys.argv[2:]))
 '''
-    result=subprocess.run([sys.executable,'-I','-c',code,str(Path(__file__).resolve().parents[1]/'src'),
+    result=subprocess.run([sys.executable,'-I','-c',code,str(Path(__file__).resolve().parents[1]),
         *cli_args(example,tmp_path/'dry-run'),'--dry-run'],capture_output=True,text=True)
     assert result.returncode==0,result.stderr
     assert json.loads(result.stdout)['runtime']['max_concurrency']==2400
 
 
-def test_directory_is_only_outputs_and_refuses_reuse(tmp_path):
-    module=directory_module();root=tmp_path/'new-run'
-    module.prepare_directory(root)
-    assert sorted(p.name for p in root.iterdir())==['evaluations','logs','pipeline','rollouts']
-    assert (root/'pipeline/candidates').is_dir()
-    assert all(p.is_dir() for p in root.rglob('*'))
-    assert root.stat().st_mode & 0o2775 == 0o2775
-    with pytest.raises(FileExistsError):module.prepare_directory(root)
-
-
 @pytest.mark.parametrize('signal_before_start',[False,True])
 def test_direct_round_needs_no_prepared_files_and_keeps_portable_evidence(round_setup,tmp_path,signal_before_start):
     from taskpilot.generation.round import run
-    x=round_setup;root=tmp_path/'direct-run';directory_module().prepare_directory(root)
+    x=round_setup;root=tmp_path/'direct-run';prepare_directory(root)
     # Substitute the fixture's output sink without changing any task lifecycle logic.
     x['output'].parent.mkdir(exist_ok=True)
     config=json.loads(x['run_path'].read_text())
@@ -238,7 +212,7 @@ def test_make_runtime_uses_capacity_and_root_output(example,tmp_path,monkeypatch
     config=runner.build_config(runner.parser().parse_args(cli_args(example,tmp_path/'round')))[1]
     calls=[]
     monkeypatch.setattr('taskpilot.adapters.molt_runtime.MoltRuntime',lambda *a,**k:calls.append((a,k)))
-    root=tmp_path/'round';directory_module().prepare_directory(root)
+    root=tmp_path/'round';prepare_directory(root)
     (root/'config.json').write_text(json.dumps(config))
     make_runtime(config,root/'pipeline')
     args,kwargs=calls[0]
@@ -248,7 +222,7 @@ def test_make_runtime_uses_capacity_and_root_output(example,tmp_path,monkeypatch
 
 
 def test_runner_writes_once_and_returns_target_status(example,tmp_path,monkeypatch):
-    root=tmp_path/'real-cli';directory_module().prepare_directory(root)
+    root=tmp_path/'real-cli';prepare_directory(root)
     async def done(config,output,stop_event):
         assert output==root/'pipeline' and not stop_event.is_set()
         assert (root/'config.json').is_file()
@@ -267,7 +241,7 @@ def test_new_round_exit_paths_drain_and_preserve_results(round_setup,monkeypatch
     config['selection_seed']=17
     config['ramp']=dict(initial=2,tick_seconds=300,batch=2,batch_seconds=0,step=30,slow_step=10)
     config['execution']['max_inflight_tasks']=2 if fault=='admission' else 1
-    root=x['output'].parent/'new-exit-run';directory_module().prepare_directory(root)
+    root=x['output'].parent/'new-exit-run';prepare_directory(root)
     original=pipeline.write
     def write(folder,relative,raw):
         if fault=='admission' and relative=='selection.json' and str(folder).endswith('0002'):

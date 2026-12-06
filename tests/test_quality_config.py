@@ -3,8 +3,6 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
-import subprocess
-import sys
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -14,11 +12,9 @@ from taskpilot.config import (ConfigError, check_run_inputs, load_run_config,
                              normalize_quality, quality_reviewer)
 from taskpilot.contracts import ContractError, schema_document, validate_document
 from taskpilot.generation.config import generation_from_run
-from test_runtime_protocols import example
-from test_runner import cli_args
+from round_inputs import cli_args
 
-REPO = Path(__file__).resolve().parents[1]
-PROMPTS = ('pre_review', 'post_review', 'repair', 'refinement_check')
+PROMPTS = ('pre_review', 'post_review', 'refinement_check')
 
 
 def quality_report():
@@ -42,7 +38,7 @@ def counterexample():
 
 
 def quality_settings():
-    """Historical config fixture, independent of production prompt versions."""
+    """Review stage fixtures for the issue-first pipeline."""
     return dict(enabled=True, max_repairs=1, reviewer=None,
         prompts={key: runner.artifact(Path(__file__).parent / 'fixtures/reviewer-protocol.json')
                  for key in PROMPTS})
@@ -50,19 +46,6 @@ def quality_settings():
 
 def effective(example, tmp_path, extra=()):
     return runner.build_config(runner.parser().parse_args(cli_args(example, tmp_path / 'quality-run') + list(extra)))[1]
-
-
-def test_legacy_quality_absence_is_preserved_and_does_not_change_frozen_bytes(example):
-    config = load_run_config(example / 'run.toml', ready=True)
-    assert 'quality' not in config.data
-    before, digest = config.encoded(), config.sha256
-    normalized = normalize_quality(config.data)
-    assert normalized == config.data and 'quality' not in normalized
-    assert config.encoded() == before and config.sha256 == digest
-    validate_document('run-config', normalized)
-    assert 'quality' not in generation_from_run(normalized)
-
-
 
 
 def test_quality_context_and_inflight_repair_options_are_optional(example):
@@ -314,13 +297,3 @@ def test_report_contract_rejects_invalid_data_in_both_validators(case):
     with pytest.raises(ContractError):
         validate_document('quality-report', report)
     assert not Draft202012Validator(schema_document('quality-report')).is_valid(report)
-
-
-
-
-def test_quality_schema_copy_is_exported_and_synchronized():
-    result = subprocess.run([sys.executable, str(REPO / 'scripts/export_schemas.py'), '--check'],
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    exported = json.loads((REPO / 'schemas/quality-report-v1.schema.json').read_text())
-    assert exported == schema_document('quality-report')

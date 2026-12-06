@@ -17,7 +17,7 @@ STATEMENT = b'Public API returns an independent snapshot.\r\n'
 
 
 def fixture_pipeline():
-    pipeline = object.__new__(dp.NextPipeline)
+    pipeline = object.__new__(dp.IssueFirstPipeline)
     pipeline.author = {'author_environment': {'allowed_categories': ['bug_fix'],
         'allowed_new_hidden_test_pattern': 'test_taskpilot_*.py'}}
     environment = dict(repository='fixture/repo', base_commit='a'*40, cwd='/testbed', test_runner={})
@@ -154,7 +154,7 @@ def test_seed_gold_and_hidden_material_never_enter_issue_writer(tmp_path):
 
 def test_composition_has_no_learning_or_variant_admission_gate():
     assert not hasattr(dp, 'check_learning')
-    assert not hasattr(dp.NextPipeline, 'evaluate')
+    assert not hasattr(dp.IssueFirstPipeline, 'evaluate')
 
 
 def rewriting_pipeline():
@@ -172,6 +172,7 @@ def rewriting_pipeline():
 @pytest.mark.parametrize('revision', [1, 2])
 def test_compose_rewrites_once_before_freezing_and_both_writers(tmp_path, revision):
     pipeline, environment, inventory = rewriting_pipeline()
+    pipeline.config['refinement'] = {'enabled': True}
     final = '# Observed behavior\n\nThe public call should return an independent snapshot.\r\n'
     order, views = [], {}
     async def episode(folder, role, env, inv, tid, rev, documents, **kwargs):

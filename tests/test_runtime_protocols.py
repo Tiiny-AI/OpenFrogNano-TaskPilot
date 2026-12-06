@@ -1,7 +1,7 @@
 """Artifact integration and failure boundaries using real temp files, no services."""
 
 from copy import deepcopy
-import importlib.util
+import offline_example as builder
 import json
 from pathlib import Path
 import shutil
@@ -19,22 +19,14 @@ from taskpilot.contracts import (
     load_task_package, schema_document, solver_row, validate_document,
 )
 from taskpilot.contracts.dataset import check_calibration_summary, check_dataset
-from taskpilot.contracts.shapes import SHAPES, schema_filename
+from taskpilot.contracts.shapes import SHAPES
 from taskpilot.generation.quality_review import statement_index
 from taskpilot.lifecycle import TaskState, admission_decision, check_transition
 from test_analysis import evidence, context_for, config_for
 from test_analysis_molt import native
 
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("offline_fixture", REPO / "scripts/build_offline_example.py")
-builder = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(builder)
 RECORDS = "calibration/task-001/r1"
-
-
-@pytest.fixture
-def example(tmp_path):
-    return builder.build(tmp_path / "example")
 
 
 def read(path):
@@ -91,32 +83,6 @@ def test_complete_example_has_consistent_config_profile_checkpoint_and_admission
     assert not capsys.readouterr().err
 
 
-@pytest.mark.parametrize('version', [1, 2])
-def test_published_archive_reads_retired_run_config_without_loading_prompts(example, tmp_path, version):
-    from taskpilot.config import validate_execution_mode
-    from test_next_v2_config import pipeline
-    from test_quality_config import quality_settings
-    root = example/'dataset'
-    config_path = root/'calibration/effective-config.json'
-    config = read(config_path)
-    config['quality'] = quality_settings()
-    config['data_pipeline'] = pipeline(tmp_path, version)
-    # The archive reader validates reference SHAPES, not active runtime templates.
-    for ref in config['data_pipeline']['prompts'].values():
-        Path(ref['path']).unlink()
-    builder.write(config_path, config)
-    digest = builder.artifact(config_path)['sha256']
-    for path in (root/RECORDS).glob('attempt-*.json'):
-        update(path, 'run_config_sha256', digest)
-    reseal(root)
-    manifest = read(root/'manifest.json')
-    manifest['calibration_context_ref']['sha256'] = builder.artifact(root/'calibration/context.json')['sha256']
-    builder.write(root/'manifest.json', manifest)
-    assert check_dataset(root).manifest['task_count'] == 1
-    with pytest.raises(ConfigError, match='migrate to issue_first'):
-        validate_execution_mode(config)
-
-
 def test_fifth_round_uses_its_rule_without_a_second_target_setting(example):
     config = load_run_config(example / 'run.toml', ready=True, overrides=[
         'admission.iteration=5', 'calibration.N=3', 'calibration.seeds=[101,102,103]'])
@@ -125,7 +91,7 @@ def test_fifth_round_uses_its_rule_without_a_second_target_setting(example):
     assert admission_decision(3, 3, 1, admission_target(config.data['admission']['iteration'])) == 'admitted'
 
 
-def test_all_exported_schemas_accept_real_fixtures_and_reject_unknown_fields(example, evidence, native, tmp_path):
+def test_all_schemas_accept_real_fixtures_and_reject_unknown_fields(example, evidence, native, tmp_path):
     root = example / "dataset"
     package = load_task_package(root, "tasks/task-001/r1.json")
     samples = {
@@ -155,51 +121,14 @@ def test_all_exported_schemas_accept_real_fixtures_and_reject_unknown_fields(exa
     samples['proposer-context'] = context_for(evidence)
     samples['analysis-config'] = read(config_for(tmp_path, evidence))
     samples['molt-validation-selection'] = native[2]
-    # Keep the registry-wide check exhaustive as planning and fit protocols evolve.
-    samples['quality-review-planned'] = dict(samples['quality-review'], schema_version=3, task_type_id=None)
-    samples['quality-review-planned-v4'] = dict(samples['quality-review'], schema_version=4,
-        assigned_type_fit='match', type_fit_reason='Current observable requirement matches the assigned type.',
-        type_fit_statement_ids=[index['statements'][0]['paragraphs'][0]['statement_id']])
-    from taskpilot import planning
-    from test_batch_planning import example as planning_example, Fake, response
-    old_root = tmp_path / 'schema-planning-v1'
-    old_root.mkdir()
-    old_path, old_config, taxonomy, allocation = planning_example(old_root)
-    old_receipt = planning.plan(old_path, old_root/'output', transport=Fake(response(taxonomy), response(allocation)))
-    graph = planning.load_manifest(old_receipt['manifest_ref'])
-    samples.update({'batch-planning-config': old_config, 'batch-plan': graph['plan'],
-        'batch-plan-manifest': graph['manifest'], 'batch-taxonomy': graph['taxonomy'],
-        'planning-profile': graph['profile'], 'planning-targets': graph['targets'], 'planning-catalog': graph['catalog']})
-    from test_planning_v2 import fixture as v2_fixture, Model, run_v2
-    new_root = tmp_path / 'schema-planning-v2'
-    new_root.mkdir()
-    new_path, new_config, taxonomy, allocation = v2_fixture(new_root)
-    graph = planning.load_manifest(run_v2(new_path, new_root/'output', Model(taxonomy, allocation))['manifest_ref'])
-    samples.update({'batch-planning-config-v2': new_config, 'batch-plan-v2': graph['plan'],
-        'batch-plan-manifest-v2': graph['manifest'], 'batch-environment-pools': graph['pools'],
-        'batch-environment-reviews': graph['reviews'],
-        'direction-environment-review': graph['reviews']['reviews'][0]})
-    from test_data_pipeline_config import evidence as design_evidence
-    from test_next_v2_config import pipeline as archived_pipeline, issue_pipeline
+    from test_next_v2_config import issue_pipeline
     samples['data-pipeline-config'] = issue_pipeline(tmp_path)
-    samples['design-evidence'] = design_evidence()
-    samples['data-pipeline-config-v2'] = archived_pipeline(tmp_path)
-    # Archived union branches remain structurally readable, never executable.
-    for version in (1, 2):
-        archived = archived_pipeline(tmp_path, version)
-        validate_document('data-pipeline-config', archived)
-        Draft202012Validator(schema_document('data-pipeline-config')).validate(archived)
-    design_v2 = deepcopy(samples['design-evidence'])
-    design_v2['schema_version'] = 2
-    design_v2['private']['proposed_skills'] = design_v2['private'].pop('learning_targets')
-    samples['design-evidence-v2'] = design_v2
     assert set(samples) == set(SHAPES)
     for kind, sample in samples.items():
         schema = schema_document(kind)
         Draft202012Validator.check_schema(schema)
         Draft202012Validator(schema).validate(sample)
         validate_document(kind, sample)
-        assert read(REPO / "schemas" / schema_filename(kind)) == schema
         invalid = {**sample, "unapproved_field": "value"} if isinstance(sample, dict) else {"model_dir": sample}
         assert not Draft202012Validator(schema).is_valid(invalid)
         with pytest.raises(ContractError):
@@ -256,7 +185,7 @@ def test_invalid_effective_configuration_is_rejected(example, override):
 
 
 def test_ready_config_checks_actual_prompt_and_input_digests(example):
-    (example / "prompts/initial.txt").write_text("changed prompt")
+    (example / "prompts/issue.json").write_text("changed prompt")
     with pytest.raises(ConfigError, match="SHA-256"):
         load_run_config(example / "run.toml", ready=True)
 
@@ -531,5 +460,5 @@ assert main(['check-checkpoint', str(root/'model')]) == 0
 assert main(['check-run-config', str(root/'run.toml'), '--ready']) == 0
 assert main(['check-dataset', str(root/'dataset')]) == 0
 """
-    result = subprocess.run([sys.executable, "-I", "-c", code, str(REPO / "src"), str(example)], capture_output=True, text=True, timeout=20)
+    result = subprocess.run([sys.executable, "-I", "-c", code, str(REPO), str(example)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr

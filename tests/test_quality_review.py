@@ -11,7 +11,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from taskpilot.contracts import ContractError, load_task_package, validate_document
-from taskpilot.contracts.shapes import schema_document, schema_filename
+from taskpilot.contracts.shapes import schema_document
 from taskpilot.generation import quality, quality_review
 from taskpilot.generation.environments import encoded
 from test_generation import author
@@ -43,20 +43,20 @@ def parse(report, source=None, **kwargs):
     files = {'review.json': encoded(report)}
     if source is not None:
         files['counterexample.py'] = source
-    return quality.parse_report(metadata(files), IDENTITY, STATEMENT, 'Retired requirement.', **kwargs)
+    return quality.parse_report(files, IDENTITY, STATEMENT, 'Retired requirement.', **kwargs)
 
 
 @pytest.mark.parametrize('verdict,kind', [('clean','gold_error'), ('uncertain','gold_error'),
     ('defect','gold_error'), ('defect','test_gap'), ('defect','contradiction'), ('defect','requirement_drift')])
-def test_model_schema_and_adapter_agree_with_exported_schema(verdict, kind):
+def test_model_schema_and_adapter_accept_review(verdict, kind):
     report = model_report(verdict=verdict, kind=kind)
     validate_document('quality-review', report)
     schema = schema_document('quality-review')
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema).validate(report)
-    path = Path(__file__).parents[1]/'schemas'/schema_filename('quality-review')
-    assert json.loads(path.read_text()) == schema
-    converted, _ = parse(report, b'def test_case():\n    assert True\n' if report.get('counterexample') else None)
+    converted, files = parse(report, b'def test_case():\n    assert True\n' if report.get('counterexample') else None)
+    assert converted['verdict'] == verdict
+    assert set(files) == ({'review.json', 'counterexample.py'} if report.get('counterexample') else {'review.json'})
     assert converted['binding'] == IDENTITY
     assert converted['requirements'][0]['quote'] == STATEMENT.split('\n\n')[0]
     if report.get('counterexample'):
@@ -128,39 +128,16 @@ def test_index_covers_exact_text_and_is_deterministic_not_a_paraphrase_match():
     assert [p['text'] for p in index['statements'][0]['paragraphs']] == STATEMENT.split('\n\n')
     converted, _ = parse(model_report())
     assert '`dogwrap`' in converted['requirements'][0]['quote']
-    legacy = review_report(IDENTITY, STATEMENT.replace('`', ''))
-    with pytest.raises(ContractError, match='not anchored'):
-        parse(legacy)  # The legacy path remains literal, not fuzzy.
 
 
-@pytest.mark.parametrize('verdict', ['clean','uncertain','defect'])
-def test_legacy_only_unambiguous_clean_can_omit_counterexample(verdict):
-    report = review_report(IDENTITY, STATEMENT, verdict, 'contradiction')
-    report.pop('counterexample')
-    if verdict == 'clean':
-        converted, _ = parse(report)
-        assert converted['counterexample'] is None
-        validate_document('quality-report', converted)
-    else:
-        with pytest.raises(ContractError, match='counterexample'):
-            parse(report)
-
-
-def test_legacy_clean_missing_counter_still_rejects_binding_mismatch():
-    report = review_report(dict(IDENTITY, task_sha256='e'*64), STATEMENT)
-    report.pop('counterexample')
-    with pytest.raises(ContractError, match='binding mismatch'):
-        parse(report)
-
-
-@pytest.mark.parametrize('stage', ['pre_review','post_review','refinement_check','repair'])
+@pytest.mark.parametrize('stage', ['pre_review','post_review','refinement_check'])
 def test_slim_context_keeps_machine_environment_out_of_model_prompt(quality_bundle, tmp_path, stage):
     x = quality_bundle
     package = load_task_package(x['root'], x['path'])
     identity, ref = quality.snapshot(x['root'],x['path'],tmp_path/'input',STATEMENT,
         parent_statement='Parent.', stage=stage)
     prompt = dict(prompt_version='fixture',system='stable',user_template='{{QUALITY_CONTEXT_JSON}}')
-    rendered = quality.render(prompt, package, identity, stage, x['config']['author_environment'],parent_statement='Parent.')
+    rendered = quality.render(prompt, package, identity, stage, parent_statement='Parent.')
     context = json.loads(rendered['user'])
     assert set(context['environment']) == {'repo','base_commit','cwd'}
     assert 'binding' not in context and all(v is not None for v in context.values())
@@ -170,7 +147,9 @@ def test_slim_context_keeps_machine_environment_out_of_model_prompt(quality_bund
     assert 'solver_patch_path' not in context
     assert ('authoring' in context) is (stage == 'repair')
     assert ('counterexample_test_file' in context) is (stage != 'repair')
-    body, _ = quality.payload(x['config'], package, rendered, tmp_path/'input', ref, stage)
+    from taskpilot.generation.data_pipeline import submission_spec
+    body, _ = quality.payload(x['config'], package, rendered, tmp_path/'input', ref, stage,
+                              artifact_submission=submission_spec('quality', {}))
     assert body['tasks'][0]['docker_init_command']  # Actual machine bootstrap was not removed.
     index = json.loads((tmp_path/'input/statement-index.json').read_text())
     expected = quality_review.statement_index(package.task['problem_statement'],STATEMENT,
@@ -185,7 +164,7 @@ def test_slim_context_keeps_machine_environment_out_of_model_prompt(quality_bund
 def gate(quality_bundle, tmp_path):
     x = quality_bundle
     config = deepcopy(x['config'])
-    config.update(quality=quality_config(),validation=dict(timeout_seconds=10),
+    config.update(refinement=dict(enabled=True, max_revisions=2),quality=quality_config(),validation=dict(timeout_seconds=10),
                   execution=dict(grading_endpoint='http://never-called.invalid'))
     state = dict(report=None,source=None,status='{"status":"ready_for_export"}',calls=0)
     async def transport(config, body, episode):
@@ -198,8 +177,17 @@ def gate(quality_bundle, tmp_path):
         if state['source'] is not None: files['counterexample.py'] = state['source']
         state['raw'] = files.copy()
         state['body'] = body
-        return dict(results=[dict(task_id=episode,success=True,completed=True,partial=False,
-            metadata=dict(metadata(files),last_model_response=dict(content=state['status'])))])
+        from round_inputs import submitted
+        from taskpilot.generation.next_protocol import ProtocolError
+        try:
+            reply = submitted(episode, body['artifact_submission'], files)
+        except (ProtocolError, ContractError, ValueError, AssertionError):
+            # A rejected native submission retains diagnostics but has no trusted receipt.
+            reply = dict(results=[dict(task_id=episode, success=False, completed=False, partial=True,
+                error='artifact_submission_not_submitted', metadata=metadata(files))])
+        if state['status'] == 'missing final status':
+            reply['results'][0]['metadata'].pop('artifact_submission', None)
+        return reply
     async def run(stage, task_id, revision, call): return await call()
     async def measure(stage, task_id, revision, call): return await call()
     instance = quality.QualityGate(config,x['config'],SimpleNamespace(run=run),transport,measure)
@@ -214,7 +202,7 @@ def test_gate_saves_raw_model_bytes_and_valid_host_canonical_report(gate):
     validate_document('quality-report',canonical)
     assert canonical['binding'] == record['binding']
     assert canonical['schema_version'] == 1
-    assert (root/'export/review.json').read_bytes() == gate.state['raw']['review.json']
+    assert (root/'submission/export-envelope.json').is_file()
     assert json.loads((root/'export/review.json').read_text())['schema_version'] == 2
     assert (root/'canonical-review.json').read_bytes() == files['review.json']
     assert gate.state['calls'] == 1
@@ -234,7 +222,7 @@ def test_invalid_review_preserves_raw_evidence_without_retry_or_canonical_report
     with pytest.raises(quality.InvalidReview):
         asyncio.run(gate.instance.review(gate.folder,gate.x['path'],'pre_review','Original.'))
     root = gate.folder/'quality/pre_review'
-    assert (root/'export/review.json').read_bytes() == gate.state['raw']['review.json']
+    assert (root/'submission/export-envelope.json').is_file()
     assert (root/'trace.json').is_file()
     result = json.loads((root/'result.json').read_text())
     assert result['error']['kind'] == 'invalid_review'
@@ -277,8 +265,8 @@ def test_program_path_and_whole_file_discovery_never_accept_bad_inventory(gate,m
             'http://never-called.invalid',dict(timeout_s=10,cpus=1,memory_mb=512),client=client,**kwargs)
     gate.instance.replay = replay
     record, files = asyncio.run(gate.instance.review(gate.folder,x['path'],'pre_review','Original.'))
-    assert gate.state['path'] == quality_review.counterexample_file(record['binding'])
-    assert '/' not in gate.state['path'] and gate.state['path'].endswith('.py')
+    assert gate.state['path'] == quality_review.counterexample_file(record['binding'], directory='tests')
+    assert Path(gate.state['path']).parent == Path('tests') and gate.state['path'].endswith('.py')
     if mode in {'supported','unsupported'}:
         expected = 'repairable' if mode=='supported' else 'rejected'
         assert record['decision'] == expected
@@ -301,8 +289,12 @@ def test_uncertain_or_semantic_defect_is_never_clean_or_repaired(gate,verdict,ki
     async def forbidden(*args,**kwargs): raise AssertionError('No replay or repair')
     gate.instance.replay = forbidden
     record, _ = asyncio.run(gate.instance.review(gate.folder,gate.x['path'],'pre_review','Original.'))
-    assert record['verdict'] == verdict and record['decision'] == 'rejected'
-    validate_document('quality-report',record['report'])
+    assert record['verdict'] == verdict
+    if verdict == 'uncertain':
+        assert record['decision'] == 'incomplete' and record['report'] is None
+    else:
+        assert record['decision'] == 'rejected'
+        validate_document('quality-report',record['report'])
 
 
 def test_refinement_executable_defect_is_rejected_without_fabricating_inventory(gate):
@@ -326,7 +318,10 @@ def test_round_separates_protocol_failure_from_task_quality_and_does_not_retry(r
         calls.append(name)
         inputs=Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
         statement=(inputs/'parent/problem_statement.md').read_text()
-        raw=b'{not-json' if name==stage else encoded(model_report(statement))
+        if name != stage:
+            from round_inputs import submitted
+            return submitted(episode, body['artifact_submission'], {'review.json': encoded(model_report(statement))})
+        raw=b'{not-json'
         return dict(results=[dict(task_id=episode,success=True,completed=True,partial=False,
             metadata=dict(metadata({'review.json':raw}),last_model_response=dict(content='{"status":"ready_for_export"}')))])
     result=execute_round(x,transport)
@@ -345,7 +340,9 @@ def test_non_object_duplicate_keys_and_nonfinite_reports_are_preserved_and_rejec
     gate.state['report'] = raw
     with pytest.raises(quality.InvalidReview):
         asyncio.run(gate.instance.review(gate.folder,gate.x['path'],'pre_review','Original.'))
-    assert (gate.folder/'quality/pre_review/export/review.json').read_bytes() == raw
+    import base64
+    envelope = json.loads((gate.folder/'quality/pre_review/submission/export-envelope.json').read_bytes())
+    assert base64.b64decode(envelope['files'][0]['content_b64'], validate=True) == raw
 
 
 @pytest.mark.parametrize('fault', ['wrong_episode','failed_result','timeout','sha','traversal','duplicate','bad_envelope'])
@@ -376,71 +373,15 @@ def test_transport_and_unsafe_export_fail_closed_without_writing_unsafe_names(ga
     if fault!='timeout': assert (gate.folder/'quality/pre_review/trace.json').exists()
 
 
-@pytest.mark.parametrize('stage', ['pre_review','post_review'])
-def test_model_v2_repair_consumes_host_v1_and_keeps_single_shot_round_flow(round_setup,monkeypatch,stage):
-    x=round_setup
-    config=configure_round(x)
-    config['refinement']['max_revisions']=1
-    x['run_path'].write_bytes(encoded(config))
-    x['controls']['successes']={1:4,2:4}
-    source=b'def test_case():\n    from lib import value\n    assert value == 2\n'
-    seen=[]; replays=[]; canonical_inputs=[]
-    async def replay(self,folder,task_path,report,raw,name,**kwargs):
-        replays.append(name)
-        assert raw==source
-        counter=report['counterexample']
-        return dict(status='complete',decision='repairable',gold_failed=False,solver_failed=False,
-            supported_test_gap=True,counterexample_tests=[counter['test_file']+'::test_case'])
-    monkeypatch.setattr(quality.QualityGate,'replay',replay)
-    async def transport(config,body,episode):
-        name=next((s for s in ['pre_review','post_review','refinement_check'] if episode.endswith('-'+s)),None)
-        if name is None and not episode.endswith('-quality-repair'):
-            return await x['transport'](config,body,episode)
-        inputs=Path(body['tasks'][0]['docker_volumes'][0].split(':/taskpilot-input:ro')[0])
-        package=load_task_package(inputs/'parent','task.json')
-        if name:
-            seen.append((name,package.task['revision']))
-            report=model_report(package.task['problem_statement'],
-                verdict='defect' if name==stage and package.task['revision']==1 else 'clean',kind='test_gap')
-            files={'review.json':encoded(report)}
-            if report.get('counterexample'): files['counterexample.py']=source
-        else:
-            canonical=json.loads((inputs/'review.json').read_text())
-            validate_document('quality-report',canonical)
-            assert canonical['schema_version']==1 and 'statement_id' not in json.dumps(canonical)
-            assert (inputs/'counterexample.py').read_bytes()==source
-            canonical_inputs.append(canonical)
-            candidate=json.loads((inputs/'parent/generation/candidate.json').read_text())
-            counter=canonical['counterexample']
-            candidate['hidden_test_files'].append(counter['test_file'])
-            files={'problem_statement.md':package.task['problem_statement'].encode(),
-                'candidate.json':encoded(candidate),
-                'implementation.patch':(inputs/'parent'/package.gold['patch']['path']).read_bytes(),
-                'hidden-tests.patch':(inputs/'parent'/package.grading['hidden_test_patch']['path']).read_bytes()
-                    +quality.counterexample_patch(counter,source)}
-        return dict(results=[dict(task_id=episode,success=True,completed=True,partial=False,
-            metadata=dict(metadata(files),last_model_response=dict(content='{"status":"ready_for_export"}')))])
-    result=execute_round(x,transport)
-    assert result['target_met'], result['results']
-    assert result['quality_repair_calls']==1 and result['automatic_retries']==0
-    assert len(canonical_inputs)==1
-    assert replays==[stage,'repair-regression']
-    assert ('pre_review',2) not in seen
-    assert seen==([('pre_review',1),('post_review',2)] if stage=='pre_review'
-        else [('pre_review',1),('post_review',1)])
-    assert result['selected'][0]['revision']==2
-    assert result['terminal_error_counts']=={}
-    root=Path(result['selected'][0]['bundle_root'])
-    repaired=load_task_package(root,result['selected'][0]['task_path'])
-    assert canonical_inputs[0]['counterexample']['test_file'] in repaired.grading['hidden_test_files']
-
-
 @pytest.mark.parametrize('fault', ['exit_124','exit_137','collector_infra','invalid_candidate'])
 def test_exporter_process_failure_stays_infrastructure_not_model_protocol(gate,fault):
     original=gate.instance.transport
     async def transport(config,body,episode):
         response=await original(config,body,episode)
         export=response['results'][0]['metadata']['patch_export']
+        if fault != 'invalid_candidate':
+            response['results'][0].update(success=False, completed=False, error='fixture collector infrastructure failure')
+            response['results'][0]['metadata'].pop('artifact_submission')
         if fault.startswith('exit_'):
             export.update(passed=False,status='failed',exit_code=int(fault.split('_')[1]),output='')
         else:

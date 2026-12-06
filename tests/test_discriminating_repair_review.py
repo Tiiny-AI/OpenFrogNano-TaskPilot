@@ -8,28 +8,15 @@ from taskpilot.generation import quality
 from taskpilot.generation.bundle import build_bundle, decode_export
 from taskpilot.generation.config import load_config
 from taskpilot.generation.environments import encoded
-from taskpilot.generation.exporter import collect
+from round_inputs import fixture_export as collect
 from test_generation import author, git, make_config
 from test_quality import LocalClient
-from test_quality_review import model_report, parse
 
 BASE_SOURCE = 'def display(value, keep_case=False):\n    return value.lower()\n'
 GOOD_SOURCE = 'def display(value, keep_case=False):\n    return value if keep_case else value.lower()\n'
 EXAMPLE_ONLY = ('def display(value, keep_case=False):\n'
                 '    return value if keep_case and value == "Ab" else value.lower()\n')
 OVERBROAD = 'def display(value, keep_case=False):\n    return value\n'
-
-
-@pytest.mark.parametrize('verdict,kind', [('clean', 'gold_error'), ('uncertain', 'gold_error'),
-                                       ('defect', 'test_gap'), ('defect', 'gold_error'),
-                                       ('defect', 'contradiction'), ('defect', 'requirement_drift')])
-def test_existing_report_decisions_and_artifact_whitelist_are_unchanged(verdict, kind):
-    report = model_report(verdict=verdict, kind=kind)
-    source = b'def test_case():\n    assert True\n' if report.get('counterexample') else None
-    canonical, files = parse(report, source)
-    assert canonical['verdict'] == verdict
-    assert set(files) <= {'review.json', 'counterexample.py'}
-    assert set(report) <= {'schema_version', 'verdict', 'requirements', 'findings', 'counterexample'}
 
 
 @pytest.fixture

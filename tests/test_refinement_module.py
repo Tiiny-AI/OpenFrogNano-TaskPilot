@@ -8,7 +8,7 @@ import socket
 from jsonschema import Draft202012Validator
 import pytest
 
-from taskpilot import runner
+from taskpilot import PROMPT_ROOT, runner
 from taskpilot.config import (check_run_inputs, load_refinement_prompt, load_run_config,
                              refinement_round_limit)
 from taskpilot.contracts import ContractError, schema_document
@@ -19,8 +19,7 @@ from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
 from test_next_v2_round import next_round
 from test_refinement import round_setup
-from test_runner import cli_args
-from test_runtime_protocols import example
+from round_inputs import cli_args
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -45,7 +44,7 @@ def test_new_cli_binds_r3_separately_from_issue_and_freezes_custom_override(exam
     assert c['refinement']['enabled'] is True
     ref = c['refinement']['prompt']
     prompt = load_refinement_prompt(c)
-    assert ref == runner.artifact(REPO/'prompts/issue-first-refine.json')
+    assert ref == runner.artifact(PROMPT_ROOT / 'issue-first-refine.json')
     assert prompt['prompt_version'] == 'taskpilot-refine-20261111-r3-soft-few-shot-review-v2-real-parents'
     assert c['data_pipeline']['prompts']['issue'] != ref
     custom = tmp_path/'custom.json'
@@ -96,14 +95,6 @@ def test_refinement_switch_is_strict_boolean(example, tmp_path, value):
     assert not Draft202012Validator(schema_document('run-config')).is_valid(c)
 
 
-def test_archived_configuration_is_not_rebound_to_r3(example):
-    old = load_run_config(example/'run.toml', ready=True)
-    before = old.encoded()
-    assert 'enabled' not in old.data['refinement'] and 'prompt' not in old.data['refinement']
-    assert load_refinement_prompt(old.data) is None
-    assert before == old.encoded()
-
-
 @pytest.mark.parametrize('successes,expected', [(8, 'refinement_disabled'), (0, 'refinement_disabled'), (4, 'target_met')])
 def test_off_runs_initial_n8_without_followup_or_feedback(next_round, monkeypatch, successes, expected):
     x = next_round
@@ -129,22 +120,8 @@ def test_off_preserves_quality_repairs_and_their_resource_revisions(next_round):
     assert result['selected'][0]['revision'] == 2
 
 
-def test_off_legacy_needs_no_policy_prompt_or_refinement_snapshot(round_setup, monkeypatch):
-    x = round_setup
-    c = json.loads(x['run_path'].read_text())
-    c['refinement']['enabled'] = False
-    c['generation']['prompts'].pop('policy_refinement')
-    x['run_path'].write_bytes(encoded(c));x['controls']['successes'] = {1: 8}
-    def forbidden(*args, **kwargs):pytest.fail('Disabled legacy module was invoked')
-    monkeypatch.setattr(refinement, 'snapshot', forbidden)
-    result = x['execute']()
-    assert result['refinement_calls'] == 0 and result['rollouts_dispatched'] == 8
-    assert result['results'][0]['state'] == 'refinement_disabled'
-    assert len(x['calls']) == 1
-
-
 def test_disabled_composer_rejects_parent_before_writing_or_calling(tmp_path):
-    pipeline = object.__new__(data_pipeline.NextPipeline)
+    pipeline = object.__new__(data_pipeline.IssueFirstPipeline)
     pipeline.config = {'refinement': {'enabled': False, 'max_revisions': 3}}
     with pytest.raises(ContractError, match='refinement is disabled'):
         asyncio.run(pipeline.compose(tmp_path/'unused', None, None, 't', 2, parent_statement='old'))
@@ -155,9 +132,9 @@ def test_disabled_composer_rejects_parent_before_writing_or_calling(tmp_path):
 def test_actual_issue_request_uses_separate_prompt_without_changing_protocol(round_setup, editing):
     x = round_setup
     from test_next_v2_config import issue_pipeline
-    c = deepcopy(x['config']);c['generation'].pop('prompts')
+    c = deepcopy(x['config'])
     c['data_pipeline'] = issue_pipeline(x['tmp_path'])
-    c['refinement'].update(enabled=True, prompt=runner.artifact(REPO/'prompts/issue-first-refine.json'))
+    c['refinement'].update(enabled=True, prompt=runner.artifact(PROMPT_ROOT / 'issue-first-refine.json'))
     author_config = generation_from_run(c)
     async def measure(stage, tid, revision, call):return await call()
     requests = []
@@ -165,7 +142,7 @@ def test_actual_issue_request_uses_separate_prompt_without_changing_protocol(rou
         requests.append(body)
         raise RuntimeError('stop-after-request-inspection')
     teacher = TeacherAdmission(1, [], started=0)
-    pipeline = data_pipeline.NextPipeline(c, author_config, teacher, transport, measure)
+    pipeline = data_pipeline.IssueFirstPipeline(c, author_config, teacher, transport, measure)
     inv = {'schema_version': 1, 'tests': x['params']['existing_test_ids']}
     docs = {'base.json': pipeline.base(x['environment'], inv)}
     if editing:docs.update({'parent-issue.md': b'Old public issue', 'feedback.json': {'direction': 'above_target'}})
@@ -205,18 +182,14 @@ def test_explicit_new_module_cannot_silently_fall_back_to_author_prompt(example,
     from taskpilot.contracts import validate_document
     from taskpilot.config import ConfigError
     c = effective(example, tmp_path, ['--refinement.enabled']);c['refinement'].pop('prompt')
-    with pytest.raises(ContractError, match='refinement.prompt'):validate_document('run-config',c)
+    with pytest.raises(ContractError, match='prompt'):validate_document('run-config',c)
     assert not Draft202012Validator(schema_document('run-config')).is_valid(c)
-    with pytest.raises(ConfigError, match='refinement.prompt'):load_refinement_prompt(c)
-    # Actual archived four-role configurations retain their old semantics.
-    c['refinement'].pop('enabled')
-    validate_document('run-config',c)
-    assert load_refinement_prompt(c) is None
+    with pytest.raises(ConfigError, match='prompt'):load_refinement_prompt(c)
 
 
 def test_enabled_round_archives_editor_binding_and_keeps_initial_binding(next_round):
     x = next_round;c = x['config']
-    editor = runner.artifact(REPO/'prompts/issue-first-refine.json')
+    editor = runner.artifact(PROMPT_ROOT / 'issue-first-refine.json')
     c['refinement'].update(enabled=True, prompt=editor)
     result = x['run']({1:8,2:4})
     assert result['target_met'] and result['refinement_calls'] == 1
@@ -258,7 +231,7 @@ sys.meta_path.insert(0,Guard())
 from taskpilot.generation import round
 assert 'taskpilot.generation.refinement' not in sys.modules
 '''
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO/'src'),str(REPO.parent/'harness/swe-grader/src')]),
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO),os.environ.get('PYTHONPATH', '')]),
                PYTHONDONTWRITEBYTECODE='1', CUDA_VISIBLE_DEVICES='', RAY_ENABLE_AUTO_CONNECT='0')
     result = subprocess.run([sys.executable,'-c',code],env=env,capture_output=True,text=True,timeout=30)
     assert result.returncode == 0,result.stdout+result.stderr

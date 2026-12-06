@@ -125,13 +125,3 @@ def test_statement_bytes_changed_after_receipt_cannot_be_rescued_by_metadata():
     spec['context']['statement_sha256'] = hashlib.sha256(b'Exact key 00100010.\n').hexdigest()
     with pytest.raises(ContractError):
         exported_result(response, 'episode', submission=spec)
-
-
-def test_legacy_completion_unchanged_and_cannot_select_v2_by_model_claim():
-    response = dict(results=[dict(task_id='legacy', success=True, completed=True, partial=False,
-        metadata=dict(last_model_response=dict(content='Done. {"status":"ready_for_export"}')))])
-    assert exported_result(response, 'legacy')['completed']
-    bad = deepcopy(response)
-    bad['results'][0]['metadata']['last_model_response']['content'] = 'Only earlier tools were ready.'
-    with pytest.raises(ContractError):
-        exported_result(bad, 'legacy')

@@ -1,12 +1,10 @@
 """Hermes integration tests; run through its scripts/run_tests.sh wrapper."""
 
-from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "src"))
 hermes = pytest.importorskip("trajectory_server")
 from taskpilot.adapters.hermes_server import episode
 

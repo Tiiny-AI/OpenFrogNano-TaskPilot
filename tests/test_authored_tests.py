@@ -18,7 +18,7 @@ from taskpilot.contracts import load_task_package
 from taskpilot.contracts.dataset import _Reader, _validation
 from taskpilot.generation.bundle import build_bundle, decode_export
 from taskpilot.generation.config import load_config
-from taskpilot.generation.exporter import collect
+from round_inputs import fixture_export as collect
 from taskpilot.validation.executable import ExecutableValidator
 from test_generation import author, make_config
 
@@ -172,9 +172,10 @@ def test_diagnostic_coverage_does_not_hide_bad_authored_test(author, tmp_path):
 def test_two_calls_classify_bind_publish_and_allow_solver_grading(author, tmp_path, workspace_publisher):
     publisher = None
     if workspace_publisher:
-        script = Path(__file__).resolve().parents[2] / 'scripts/export_taskpilot_selected.py'
-        if not script.is_file():
-            pytest.skip('External workspace publisher is not part of this checkout: ' + str(script))
+        sdk = next((p for p in Path(__file__).resolve().parents if (p/'packages/swe-grader').is_dir()), None)
+        if sdk is None:
+            pytest.skip('SDK publisher integration requires an SDK checkout')
+        script = sdk/'scripts/export_taskpilot_selected.py'
         spec = importlib.util.spec_from_file_location('authored_export_test', script)
         publisher = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = publisher

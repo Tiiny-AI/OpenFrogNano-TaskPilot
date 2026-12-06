@@ -1,7 +1,0 @@
-# 工程骨架配置；不是可执行的生成／校准配置，不包含凭据。
-config_version = 1
-
-[paths]
-run_root = "./runs/taskpilot"
-dataset_root = "./datasets/taskpilot"
-

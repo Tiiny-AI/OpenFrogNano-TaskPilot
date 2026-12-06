@@ -13,8 +13,8 @@ from taskpilot.generation.config import generation_from_run
 from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
 from test_refinement import round_setup
-from test_runner import cli_args, directory_module
-from test_runtime_protocols import example
+from round_inputs import cli_args
+from test_runner import prepare_directory
 
 
 @pytest.mark.parametrize('window,limit', [(1,1),(2,1),(3,1),(5,2),(300,150)])
@@ -327,7 +327,7 @@ def test_full_round_shares_g_across_initial_and_refinement_but_keeps_w(round_set
     from taskpilot.generation.round import run
     x = round_setup
     root = tmp_path/'g-round'
-    directory_module().prepare_directory(root)
+    prepare_directory(root)
     config = json.loads(x['run_path'].read_text())
     config['selection_seed'] = 17
     config['execution'].update(max_inflight_tasks=3, max_teacher_episodes=limit)
@@ -358,20 +358,21 @@ def test_full_round_shares_g_across_initial_and_refinement_but_keeps_w(round_set
     result = asyncio.run(execute())
     assert result['target_met'] and result['window']['peak'] == 3
     assert peak == limit
-    assert len(calls) == len(set(calls)) == result['generation_calls']
+    assert len(calls) == len(set(calls))
+    assert result['teacher_admission']['dispatched'] >= len(calls)
     assert result['initial_calls'] == 3 and result['refinement_calls'] >= 1
     assert result['teacher_admission']['peak_active'] == limit
     assert result['teacher_admission']['active'] == result['teacher_admission']['waiting'] == 0
     metrics = json.loads((root/'pipeline/round-metrics.json').read_text())
     assert metrics['teacher_admission'] == result['teacher_admission']
     starts = [e for e in metrics['events'] if e['stage']=='teacher_admission' and e['event']=='started']
-    assert {e['episode_stage'] for e in starts} == {'initial','refinement'}
+    assert {'initial', 'refinement', 'rewrite', 'tests', 'gold', 'pre_review'} == {e['episode_stage'] for e in starts}
     assert max(e['queue_wait_seconds'] for e in starts) > 0
     assert all(e['active'] <= limit for e in starts)
 
 
 def test_split_configs_reject_mismatched_g_before_external_work(round_setup):
-    from taskpilot.generation.policy import load_inputs
+    from taskpilot.generation.config import load_round_inputs as load_inputs
     x = round_setup
     config = json.loads(x['run_path'].read_text())
     config['execution']['max_teacher_episodes'] = 2

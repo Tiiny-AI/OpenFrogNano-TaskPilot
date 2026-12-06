@@ -12,14 +12,14 @@ Rather than synthesizing static bug-fix tasks offline or distilling teacher traj
 
 ## How TaskPilot Works
 
-Each TaskPilot round runs a six-stage verifiable synthesis and calibration pipeline over real open-source Python repositories:
+New rounds use the `issue_first` workflow. Each new task samples an environment uniformly from the pool with replacement. The round closes admission when it reaches `admission.target_task_count` selected tasks.
 
-1. **Repository & Test-Suite Environment Projection**: Prepares isolated Docker environments from target repositories without exposing any benchmark problem statements or solutions to the generator.
-2. **Issue-First Proposal (Problem-First)**: A proposer agent explores the repository inside the container and authors a realistic issue specification before touching any code.
-3. **Reference Patch & Authoring Verification**: A patch/test authoring stage produces a clean minimal fix and standalone verification tests, verified independently via `swe_grader` (baseline fails, gold patch passes, no regressions).
-4. **Prompt Compression & Leakage Scrubbing**: Strips implementation hints and overly prescriptive instructions so the solver must genuinely diagnose the codebase.
-5. **Online Solver Calibration (`N=8`)**: Evaluates the current RL policy checkpoint across `N=8` independent rollouts in the sandbox to measure live solve rate and filter out trivial (`8/8`) or unsolvable (`0/8`) tasks.
-6. **Feedback-Guided Refinement & Admission**: Uses online solver failure traces to refine overly easy or underspecified tasks (hardening, relaxing, or discarding broken environments) and exports admitted tasks as RL-ready Parquet/JSONL datasets.
+1. **Prepare an environment.** Project the repository, base commit, initialization recipe and public test inventory. Keep the original benchmark issue and answers out of the author inputs.
+2. **Write the issue.** The issue author inspects the base repository and describes a change to its public behavior.
+3. **Rewrite and freeze the statement.** The rewrite role removes implementation hints. The resulting statement is the input to both writers.
+4. **Write and verify the patches.** Independent roles produce the hidden tests and the reference fix. The grader runs the baseline and the patched repository, and the pre-reviewer checks the task against the frozen statement.
+5. **Calibrate difficulty.** Run the solver with the configured seeds. The example configuration uses eight attempts per task.
+6. **Admit, repair or refine.** The round records the acceptance decision for each revision. When enabled, a post-review or a difficulty adjustment can produce another revision for verification and calibration.
 
 ---
 
@@ -27,18 +27,18 @@ Each TaskPilot round runs a six-stage verifiable synthesis and calibration pipel
 
 ```text
 OpenFrogNano-TaskPilot/
-├── src/
-│   ├── taskpilot/           # Core pipeline: planner, generation, validation, calibration, refinement, CLI
-│   ├── swe_grader/          # Standalone container patch & authored-test verification library
-│   └── swe_sandbox/         # Offline/online SWE sandbox catalog & workflow helpers
-├── configs/                 # Example TOML/YAML run, generation, workspace, and solver configs
-├── prompts/                 # System/role prompt templates for Issue-First authoring, auditing, and refinement
-├── schemas/                 # JSON Schemas for task packages, calibration records, and batch plans
-├── scripts/                 # Helper scripts for launching local synthesis/calibration services
+├── taskpilot/               # Core pipeline: generation, validation, calibration, refinement, CLI
+│   └── prompts/             # Default generation, refinement and review prompts
+├── configs/                 # Generation and round configuration templates
+├── scripts/                 # JSON Schema export and solver Hermes startup
 └── tests/                   # Comprehensive unit & contract test suite
 ```
 
 ---
+
+The [offline fixtures](tests/fixtures/README.md) cover task bundle validation and example solver inputs.
+
+To use the TaskPilot JSON Schemas in another tool, run `python3 scripts/export_schemas.py dist/schemas` from this checkout.
 
 ## Installation
 
@@ -48,19 +48,43 @@ Requires Python 3.12+:
 pip install -e ".[test]"
 ```
 
-Optional extras (`planner`, `feedback`) install `transformers` for tokenizer/length accounting:
+The optional `feedback` extra installs `transformers` for token counting:
 
 ```bash
-pip install -e ".[planner,feedback,test]"
+pip install -e ".[feedback,test]"
 ```
 
-This installs the `taskpilot` CLI along with the bundled `swe_grader` and `swe_sandbox` packages.
+The `taskpilot` CLI uses the shared `openfrognano-swe-grader` client. For an SDK source install, install `packages/swe-grader` from the SDK first. Install its `server` extra together with `packages/swe-sandbox` and `packages/swe-harness` on grading hosts.
 
 ---
 
+## Configure a round
+
+Copy the two TOML templates and edit them for your deployment.
+
+| Template | What to fill in |
+| --- | --- |
+| [generation.toml](configs/generation.toml) | Set the run ID, environment and issue prompt paths and their SHA-256 digests, allowed implementation directories, and teacher, Hermes and grader endpoints. |
+| [run.toml](configs/run.toml) | Set the matching run ID and teacher settings, solver checkpoint, environment index, calibration budgets, service endpoints and concurrency. Bind the four issue-first prompts and the quality pre-review prompt by path and SHA-256. The draft includes a target of 300 admitted tasks. |
+
+For a Responses teacher, update the existing generation settings in both files. Set the base URL and model ID to the values served by your deployment. With the reasoning settings below, remove the `[generation.sampling]` table from both files. Keep the separate calibration sampling settings for the solver.
+
+```toml
+[generation]
+endpoint = "http://teacher-host:8322/v1"
+request_model = "your-served-model-id"
+api_mode = "responses"
+
+[generation.reasoning]
+effort = "medium"
+summary = "auto"
+```
+
+If the teacher requires authentication, set `credential_env` under `[generation]` to the name of the environment variable holding the key on the Hermes host.
+
 ## CLI Overview
 
-Check available commands:
+From a source checkout, use `python3 -m taskpilot` for the CLI and `python3 -m taskpilot.runner --help` for the flag-based round launcher. After installation, the CLI is also available as `taskpilot`.
 
 ```bash
 taskpilot --help
@@ -70,21 +94,17 @@ Common workflow commands:
 
 - **Validate configuration & contracts offline**:
   ```bash
-  taskpilot check-config --config configs/workspace.toml
-  taskpilot check-generation-config --config configs/generation.toml
-  taskpilot check-run-config --config configs/run.toml
+  taskpilot check-generation-config "$GENERATION_CONFIG"
+  taskpilot check-run-config "$RUN_TOML"          # List any missing fields
+  taskpilot freeze-run-config "$RUN_TOML" "$RUN_CONFIG"  # Validate inputs and write the frozen JSON
   ```
 - **Prepare shared repository environment pool**:
   ```bash
-  taskpilot prepare-shared-generation-pool --config configs/generation.toml
-  ```
-- **Run Issue-First task generation & independent verification**:
-  ```bash
-  taskpilot generate-tasks --config configs/generation.toml
+  taskpilot prepare-shared-generation-pool "$DATASET" "$POOL_DIR"
   ```
 - **Run full online difficulty-calibrated synthesis + refinement round**:
   ```bash
-  taskpilot run-taskpilot-round --config configs/run.toml
+  taskpilot run-taskpilot-round "$GENERATION_CONFIG" "$RUN_CONFIG" "$OUTPUT_DIR"
   ```
 - **Inspect & verify exported dataset bundles**:
   ```bash
