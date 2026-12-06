@@ -1,7 +1,6 @@
-"""Issue-first configuration and archived document shapes; no production access."""
+"""Issue-first configuration and prompt bindings; no production access."""
 import json
 from pathlib import Path
-import socket
 import subprocess
 import sys
 
@@ -12,25 +11,13 @@ from taskpilot import runner
 from taskpilot.config import (ConfigError, check_run_inputs, load_data_pipeline_prompts,
                              load_run_config, normalize_quality)
 from taskpilot.contracts import ContractError, schema_document, validate_document
-from round_inputs import cli_args
+from round_inputs import cli_args, issue_pipeline
 
 REPO = Path(__file__).resolve().parents[1]
 ROLES = ('issue', 'rewrite', 'tests', 'gold')
 
 
-@pytest.fixture(autouse=True)
-def no_production(monkeypatch):
-    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
-    monkeypatch.setenv('RAY_ENABLE_AUTO_CONNECT', '0')
-    def forbidden(*args, **kwargs):
-        pytest.fail('Offline config test attempted production/network access')
-    monkeypatch.setattr(socket, 'create_connection', forbidden)
-    monkeypatch.setattr(socket.socket, 'connect', forbidden)
-
-
-def issue_config(tmp_path):
-    from test_next_v2_config import issue_pipeline
-    return issue_pipeline(tmp_path)
+pytestmark = pytest.mark.usefixtures('offline_only')
 
 
 def effective(example, tmp_path, extra=()):
@@ -42,7 +29,7 @@ def issue_options(config):
         ('--data_pipeline.prompts.'+role, config['prompts'][role]['path'])]]
 
 
-def test_cli_defaults_to_issue_first_without_changing_archived_config(example, tmp_path, monkeypatch):
+def test_cli_defaults_to_issue_first_with_native_pre_review(example, tmp_path, monkeypatch):
     original = runner.artifact
     def checked(path):
         assert not Path(path).name.startswith(('initial-', 'policy-refinement-'))
@@ -57,7 +44,7 @@ def test_cli_defaults_to_issue_first_without_changing_archived_config(example, t
 
 
 def test_explicit_role_refs_are_frozen_without_legacy_prompt_dependencies(example, tmp_path):
-    pipeline = issue_config(tmp_path)
+    pipeline = issue_pipeline(tmp_path)
     config = effective(example, tmp_path, issue_options(pipeline))
     assert config['data_pipeline'] == pipeline
     assert 'prompts' not in config['generation']
@@ -88,7 +75,7 @@ def test_issue_first_schema_rejects_unused_combined_prompt_fields(example, tmp_p
 
 @pytest.mark.parametrize('role', ROLES)
 def test_role_override_uses_default_issue_first_mode(example, tmp_path, role):
-    pipeline = issue_config(tmp_path)
+    pipeline = issue_pipeline(tmp_path)
     ref = pipeline['prompts'][role]
     config = effective(example, tmp_path, ['--data_pipeline.prompts.'+role, ref['path']])
     assert config['data_pipeline']['prompts'][role] == ref
@@ -120,7 +107,7 @@ def test_issue_first_requires_quality_in_both_checkers(example, tmp_path, enable
 
 @pytest.mark.parametrize('role', ROLES)
 def test_every_role_sha_is_checked_before_loading(example, tmp_path, role):
-    config = effective(example, tmp_path, issue_options(issue_config(tmp_path)))
+    config = effective(example, tmp_path, issue_options(issue_pipeline(tmp_path)))
     Path(config['data_pipeline']['prompts'][role]['path']).write_text('changed')
     with pytest.raises(ContractError, match='SHA-256'):
         load_data_pipeline_prompts(config['data_pipeline'])
@@ -136,7 +123,7 @@ def test_every_role_sha_is_checked_before_loading(example, tmp_path, role):
     {'prompt_version':'v1', 'system':'text', 'user_template':'{{PIPELINE_CONTEXT_JSON}}', 'extra':'x'},
 ])
 def test_role_prompt_closed_shape(tmp_path, prompt):
-    config = issue_config(tmp_path)
+    config = issue_pipeline(tmp_path)
     path = Path(config['prompts']['tests']['path'])
     path.write_text(json.dumps(prompt))
     config['prompts']['tests'] = runner.artifact(path)
@@ -146,7 +133,7 @@ def test_role_prompt_closed_shape(tmp_path, prompt):
 
 @pytest.mark.parametrize('role', ROLES)
 def test_role_system_accepts_literal_nested_json_but_rejects_placeholders(tmp_path, role):
-    config = issue_config(tmp_path)
+    config = issue_pipeline(tmp_path)
     path = Path(config['prompts'][role]['path'])
     prompt = json.loads(path.read_text())
     literal = 'Submit {"issue_assessment":{"decision":"accept"}} unchanged.'
@@ -183,3 +170,25 @@ raise SystemExit(main(sys.argv[2:]))
     config = json.loads(result.stdout)
     assert config['data_pipeline']['mode'] == 'issue_first'
     assert 'prompts' not in config['generation'] and not root.exists()
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda v: v.update(schema_version=2), lambda v: v.update(schema_version=True),
+    lambda v: v.update(extra=True),
+    lambda v: v['prompts'].pop('tests'),
+    lambda v: v['prompts'].update(evidence_review=dict(path='/unused', sha256='a'*64)),
+])
+def test_issue_first_exact_closed_shape(tmp_path, mutation):
+    value = issue_pipeline(tmp_path)
+    mutation(value)
+    with pytest.raises(ContractError):
+        validate_document('data-pipeline-config', value)
+    assert not Draft202012Validator(schema_document('data-pipeline-config')).is_valid(value)
+
+def test_retired_workflow_rejected_before_io(example, tmp_path):
+    from taskpilot.config import validate_execution_mode
+
+    with pytest.raises(ConfigError, match='issue_first'):
+        validate_execution_mode({'data_pipeline': {'mode': 'next_v2'}})
+    with pytest.raises(SystemExit):
+        runner.parser().parse_args(cli_args(example, tmp_path/'run') + ['--data_pipeline.mode', 'next_v2'])

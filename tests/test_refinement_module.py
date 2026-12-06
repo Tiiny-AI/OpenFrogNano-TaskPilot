@@ -3,7 +3,6 @@ import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
-import socket
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -12,26 +11,19 @@ from taskpilot import PROMPT_ROOT, runner
 from taskpilot.config import (check_run_inputs, load_refinement_prompt, load_run_config,
                              refinement_round_limit)
 from taskpilot.contracts import ContractError, schema_document
-from taskpilot.generation import data_pipeline, refinement, quality
+from taskpilot.generation import data_pipeline, refinement, quality, round as rounds
 from taskpilot.generation.admission import TeacherAdmission
 from taskpilot.generation.config import generation_from_run
 from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
-from test_next_v2_round import next_round
+from round_fixtures import controller_round
 from test_refinement import round_setup
 from round_inputs import cli_args
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
-    monkeypatch.setenv('RAY_ENABLE_AUTO_CONNECT', '0')
-    def deny(*args, **kwargs):
-        pytest.fail('Refinement module test attempted network access')
-    monkeypatch.setattr(socket, 'create_connection', deny)
-    monkeypatch.setattr(socket.socket, 'connect', deny)
+pytestmark = pytest.mark.usefixtures('offline_only')
 
 
 def effective(example, tmp_path, flags=()):
@@ -96,8 +88,8 @@ def test_refinement_switch_is_strict_boolean(example, tmp_path, value):
 
 
 @pytest.mark.parametrize('successes,expected', [(8, 'refinement_disabled'), (0, 'refinement_disabled'), (4, 'target_met')])
-def test_off_runs_initial_n8_without_followup_or_feedback(next_round, monkeypatch, successes, expected):
-    x = next_round
+def test_off_runs_initial_n8_without_followup_or_feedback(controller_round, monkeypatch, successes, expected):
+    x = controller_round
     x['config']['refinement'].update(enabled=False, max_revisions=9,
                                     prompt=dict(path='/missing-r3', sha256='a'*64))
     def forbidden(*args, **kwargs):pytest.fail('Disabled refinement made feedback')
@@ -109,8 +101,8 @@ def test_off_runs_initial_n8_without_followup_or_feedback(next_round, monkeypatc
     assert not list(x['x']['output'].glob('candidates/*/revisions/*'))
 
 
-def test_off_preserves_quality_repairs_and_their_resource_revisions(next_round):
-    x = next_round
+def test_off_preserves_quality_repairs_and_their_resource_revisions(controller_round):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     assert quality.max_resource_revisions(x['config']) == 3  # initial + Q1 + R1
     result = x['run']({2: 4}, decisions={('pre_review', 1): 'repairable'})
@@ -131,7 +123,7 @@ def test_disabled_composer_rejects_parent_before_writing_or_calling(tmp_path):
 @pytest.mark.parametrize('editing', [False, True])
 def test_actual_issue_request_uses_separate_prompt_without_changing_protocol(round_setup, editing):
     x = round_setup
-    from test_next_v2_config import issue_pipeline
+    from round_inputs import issue_pipeline
     c = deepcopy(x['config'])
     c['data_pipeline'] = issue_pipeline(x['tmp_path'])
     c['refinement'].update(enabled=True, prompt=runner.artifact(PROMPT_ROOT / 'issue-first-refine.json'))
@@ -187,8 +179,8 @@ def test_explicit_new_module_cannot_silently_fall_back_to_author_prompt(example,
     with pytest.raises(ConfigError, match='prompt'):load_refinement_prompt(c)
 
 
-def test_enabled_round_archives_editor_binding_and_keeps_initial_binding(next_round):
-    x = next_round;c = x['config']
+def test_enabled_round_archives_editor_binding_and_keeps_initial_binding(controller_round):
+    x = controller_round;c = x['config']
     editor = runner.artifact(PROMPT_ROOT / 'issue-first-refine.json')
     c['refinement'].update(enabled=True, prompt=editor)
     result = x['run']({1:8,2:4})
@@ -235,3 +227,74 @@ assert 'taskpilot.generation.refinement' not in sys.modules
                PYTHONDONTWRITEBYTECODE='1', CUDA_VISIBLE_DEVICES='', RAY_ENABLE_AUTO_CONNECT='0')
     result = subprocess.run([sys.executable,'-c',code],env=env,capture_output=True,text=True,timeout=30)
     assert result.returncode == 0,result.stdout+result.stderr
+
+
+@pytest.mark.parametrize('stage', ['pre_review', 'post_review', 'refinement_check'])
+def test_quality_uncertainty_is_incomplete_not_backend_failure(controller_round, stage):
+    x = controller_round
+    revision = 2 if stage == 'refinement_check' else 1
+    x['config']['quality']['refinement_check_enabled'] = stage == 'refinement_check'
+    result = x['run']({1: 8 if revision == 2 else 4, 2: 4}, decisions={
+        (stage, revision): dict(decision='incomplete', verdict='uncertain')})
+    row = result['results'][0]
+    assert row['state'] == 'incomplete' and row['error']['kind'] == 'quality_uncertain'
+    assert row['error']['phase'] == stage
+    assert not rounds.teacher_overload(row) and not result['selected']
+    assert result['quality_repair_calls'] == 0
+
+
+def test_initial_and_full_refinement_use_one_composition_and_public_feedback(controller_round):
+    x = controller_round
+    result = x['run']({1: 8, 2: 4})
+    assert result['target_met'] and result['refinement_calls'] == 1
+    assert [row['revision'] for row in x['compositions']] == [1, 2]
+    feedback = x['compositions'][1]['feedback']
+    assert feedback['calibration']['successes'] == 8
+    assert all(set(row) == {'attempt_id', 'seed', 'end_reason', 'valid', 'success'} for row in feedback['attempts'])
+    assert not any(word in json.dumps(feedback) for word in ('gold.patch', 'solver.patch', 'test_ids', 'messages_path'))
+    assert result['rollouts_dispatched'] == 16
+
+
+def test_pre_repair_refresh_cannot_consume_second_q(controller_round):
+    x = controller_round
+    result = x['run']({1: 4, 2: 4}, decisions={('pre_review', 1): 'repairable', ('pre_review', 2): 'repairable'}, q=2)
+    assert not result['target_met'] and result['quality_repair_calls'] == 1
+    assert x['repairs'] == [1] and result['rollouts_dispatched'] == 0
+    assert [row['quality_repairs'] for row in result['results'][0]['revisions']] == [0, 1]
+
+
+def test_second_q_available_on_new_full_refinement_not_repair_refresh(controller_round):
+    x = controller_round
+    result = x['run']({2: 8, 4: 4, 5: 4, 6: 4}, decisions={('pre_review', 1): 'repairable',
+        ('pre_review', 3): 'repairable', ('post_review', 4): 'repairable', ('post_review', 5): 'repairable'}, q=2, r=2)
+    assert result['target_met'] and result['quality_repair_calls'] == 4, result['results']
+    assert result['refinement_calls'] == 1 and x['repairs'] == [1, 3, 4, 5]
+    rows = result['results'][0]['revisions']
+    assert [row['quality_repairs'] for row in rows] == [0, 1, 1, 2, 2, 2]
+    assert [row['post_review_repairs'] for row in rows] == [0, 0, 0, 0, 1, 2]
+    assert result['rollouts_dispatched'] == 32
+
+
+def test_post_repair_refresh_cannot_start_q_or_refine_or_curriculum(controller_round):
+    x = controller_round
+    result = x['run']({1: 4, 2: 4}, decisions={('post_review', 1): 'repairable', ('pre_review', 2): 'repairable'}, q=2, r=2)
+    assert not result['target_met'] and result['curriculum_count'] == 0
+    assert result['quality_repair_calls'] == 1 and result['refinement_calls'] == 0
+    assert x['repairs'] == [1]
+    assert x['views'] == [('pre_review', 1), ('post_review', 1), ('pre_review', 2)]
+    rows = result['results'][0]['revisions']
+    assert [row['quality_repairs'] for row in rows] == [0, 0]
+    assert [row['post_review_repairs'] for row in rows] == [0, 1]
+    assert 'calibration' not in rows[-1]
+
+
+@pytest.mark.parametrize('kind,state,phase', [
+    ('infra_error', 'incomplete', 'tests'), ('invalid_review', 'incomplete', 'rewrite'),
+    ('issue_assessment', 'discarded', 'tests'),
+])
+def test_stagefailure_preserves_true_phase_state_kind_and_record(controller_round, kind, state, phase):
+    x = controller_round
+    x['failure'].update(phase=phase, kind=kind, state=state)
+    result = x['run']({1: 4});row = result['results'][0]
+    assert row['state'] == state and row['error'] == dict(kind=kind, phase=phase, message='Stage failed', record={'preserved': True})
+    assert rounds.teacher_overload(row) is (kind == 'infra_error')

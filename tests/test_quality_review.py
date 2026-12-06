@@ -399,3 +399,34 @@ def test_exporter_process_failure_stays_infrastructure_not_model_protocol(gate,f
         assert not result.exists()
     assert (gate.folder/'quality/pre_review/trace.json').is_file()
     assert gate.state['calls']==1
+
+@pytest.mark.parametrize('stage,name,version', [
+    ('pre_review', 'pre-review', 3),
+    ('post_review', 'post-review', 2),
+    ('refinement_check', 'refinement-check', 2),
+])
+def test_bundled_review_prompt_reaches_hermes(stage, name, version, quality_bundle, tmp_path):
+    from taskpilot import PROMPT_ROOT
+    from taskpilot.generation.data_pipeline import submission_spec
+
+    prompt_name = 'issue-first-quality-' + name
+    prompt = json.loads((PROMPT_ROOT / (prompt_name + '.json')).read_bytes())
+    assert prompt['prompt_version'] == f'taskpilot-{prompt_name}-v{version}'
+    assert prompt['user_template'] == '{{QUALITY_CONTEXT_JSON}}'
+    for field in ('submit_artifacts', 'review.json', 'statement_id', 'counterexample.py'):
+        assert field in prompt['system']
+
+    package = load_task_package(quality_bundle['root'], quality_bundle['path'])
+    identity = quality.binding(quality_bundle['root'], quality_bundle['path'])
+    rendered = quality.render(prompt, package, identity, stage)
+    inputs = tmp_path/'review-input'
+    inputs.mkdir()
+    body, _ = quality.payload(quality_bundle['config'], package, rendered, inputs, {'sha256': 'd'*64}, stage,
+                              artifact_submission=submission_spec('quality', {}))
+    assert body['system_prompt'] == prompt['system']
+    assert 'messages' not in body
+    context = json.loads(body['tasks'][0]['prompt'])
+    assert context['stage'] == stage
+    assert set(context['environment']) == {'repo', 'base_commit', 'cwd'}
+    assert {'binding', 'solver_patch_path', 'proposer_context'}.isdisjoint(context)
+    assert body['tasks'][0]['docker_volumes'] == [str(inputs) + ':/taskpilot-input:ro']

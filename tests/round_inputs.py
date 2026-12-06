@@ -62,3 +62,16 @@ def teacher_body(config, environment):
     from taskpilot.generation.data_pipeline import submission_spec
     return payload(config, environment, dict(system='Fixture', user='Fixture'), 'teacher',
                    artifact_submission=submission_spec('issue', {}), patch_export={'command': 'true'})
+
+
+def issue_pipeline(tmp_path):
+    import json
+    from taskpilot.runner import artifact
+
+    refs = {}
+    for role in ('issue', 'rewrite', 'tests', 'gold'):
+        path = tmp_path / (role + '.json')
+        path.write_text(json.dumps(dict(prompt_version=f'issue-first-{role}-v1', system='Use trusted role context.',
+                                       user_template='{{PROBLEM_STATEMENT}}' if role == 'rewrite' else '{{PIPELINE_CONTEXT_JSON}}')))
+        refs[role] = artifact(path)
+    return dict(schema_version=1, mode='issue_first', prompts=refs)

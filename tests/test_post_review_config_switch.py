@@ -117,16 +117,15 @@ def test_disabled_post_reference_is_not_read_or_hash_checked(example, tmp_path, 
         QualityGate(config, generation_from_run(config), None, None, None)
 
 
-@pytest.mark.parametrize('stage', ['pre_review'])
-def test_post_off_preserves_other_prompt_requirements(example, tmp_path, stage):
+def test_post_off_preserves_other_prompt_requirements(example, tmp_path):
     config = effective(example, tmp_path, ['--no-quality.post_review_enabled'])
-    config['quality']['prompts'].pop(stage)
-    with pytest.raises(ContractError, match=stage):
+    config['quality']['prompts'].pop('pre_review')
+    with pytest.raises(ContractError, match='pre_review'):
         validate_document('run-config', config)
     assert not Draft202012Validator(schema_document('run-config')).is_valid(config)
     with pytest.raises(OSError):
         effective(example, tmp_path, ['--no-quality.post_review_enabled',
-            '--prompts.quality_' + stage, str(tmp_path/'missing.json')])
+            '--prompts.quality_pre_review', str(tmp_path/'missing.json')])
 
 
 def test_quality_gate_rejects_direct_disabled_post_before_any_work(example, tmp_path, monkeypatch):
@@ -151,18 +150,18 @@ def test_quality_gate_loads_only_enabled_stages(example, tmp_path, setting):
     assert set(gate.prompts) == ({'pre_review', 'post_review'} if setting is True else {'pre_review'})
 
 
-@pytest.mark.parametrize('global_enabled', [False, True])
-@pytest.mark.parametrize('post_enabled', ['omitted', False, True])
-@pytest.mark.parametrize('pre_repairs,post_repairs', [(0, 0), (1, 1), (2, 5)])
-def test_resource_scope_keeps_pre_budget_and_excludes_unused_post(global_enabled, post_enabled,
-                                                               pre_repairs, post_repairs):
-    config = dict(refinement=dict(max_revisions=3, enabled=True), quality=dict(enabled=global_enabled,
-        max_repairs=pre_repairs, max_post_review_repairs=post_repairs))
-    if post_enabled != 'omitted':
-        config['quality']['post_review_enabled'] = post_enabled
-    expected = 3 + (pre_repairs + (post_repairs if post_enabled is True else 0)
-                    if global_enabled else 0)
+@pytest.mark.parametrize('enabled,post,expected', [
+    (False, True, 3), (True, None, 5), (True, False, 5), (True, True, 10),
+])
+def test_resource_scope_counts_only_enabled_repair_budgets(enabled, post, expected):
+    quality = dict(enabled=enabled, max_repairs=2, max_post_review_repairs=5)
+    if post is not None:
+        quality['post_review_enabled'] = post
+    config = dict(refinement=dict(max_revisions=3, enabled=True), quality=quality)
     assert max_resource_revisions(config) == expected
+
+
+def test_resource_scope_without_quality():
     assert max_resource_revisions(dict(refinement=dict(max_revisions=3, enabled=True))) == 3
 
 

@@ -31,7 +31,7 @@ from taskpilot.contracts import load_task_package
 from test_generation import author, git
 from test_refinement import round_setup, run_stopped
 from test_quality import configure_round
-from test_next_v2_config import issue_pipeline
+from round_inputs import issue_pipeline
 from swe_grader.authored_tests import check_collection, collection_command
 from swe_grader.parsers import parse_junit
 from swe_grader.protocol import binding, check_job, check_request

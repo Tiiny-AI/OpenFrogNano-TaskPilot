@@ -4,7 +4,6 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
-import socket
 
 import pytest
 
@@ -15,18 +14,11 @@ from taskpilot.generation import solver_feedback as sf
 from taskpilot.generation.environments import encoded
 from test_generation import author, offline_task_images
 from test_refinement import round_setup, run_stopped
-from test_next_v2_round import next_round
+from round_fixtures import controller_round
 from round_inputs import cli_args
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
-    monkeypatch.setenv('RAY_ENABLE_AUTO_CONNECT', '0')
-    def deny(*args, **kwargs):
-        pytest.fail('Feedback test attempted network access')
-    monkeypatch.setattr(socket, 'create_connection', deny)
-    monkeypatch.setattr(socket.socket, 'connect', deny)
+pytestmark = pytest.mark.usefixtures('offline_only')
 
 
 def configuration(**settings):
@@ -252,8 +244,8 @@ def test_cli_is_offline_and_refine_remains_disabled(example, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize('successes,expected', [(0, 'too_hard'), (4, 'target'), (8, 'too_easy')])
-def test_first_calibration_enters_pool_with_refine_off(next_round, monkeypatch, successes, expected):
-    x = next_round
+def test_first_calibration_enters_pool_with_refine_off(controller_round, monkeypatch, successes, expected):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     monkeypatch.setattr(sf, 'teacher_counter', lambda path: lambda text: len(text.split()))
@@ -268,10 +260,9 @@ def test_first_calibration_enters_pool_with_refine_off(next_round, monkeypatch, 
     assert case['private']['calibration_ref']['sha256']
 
 
-def test_later_author_receives_feedback_without_refinement(next_round, monkeypatch):
-    import test_next_v2_round as controller_tests
+def test_later_author_receives_feedback_without_refinement(controller_round, monkeypatch):
     from taskpilot.generation.round import prepare
-    x = next_round
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     monkeypatch.setattr(sf, 'teacher_counter', lambda path: lambda text: len(text.split()))
@@ -279,8 +270,7 @@ def test_later_author_receives_feedback_without_refinement(next_round, monkeypat
         prepare(fixture['gen_path'], fixture['run_path'], fixture['output'], selection_seed=17)
         return asyncio.run(run_stopped(fixture['gen_path'], fixture['run_path'], fixture['output'],
             after=2, transport=transport, validator=fixture['validator']))
-    monkeypatch.setattr(controller_tests, 'execute_round', execute_two)
-    result = x['run']({1: 8})
+    result = x['run']({1: 8}, execute=execute_two)
     assert len(x['compositions']) == 2
     assert 'solver_feedback' not in x['compositions'][0]
     packet = x['compositions'][1]['solver_feedback']
@@ -291,8 +281,8 @@ def test_later_author_receives_feedback_without_refinement(next_round, monkeypat
         for runtime in x['x']['runtime_instances'] for request in runtime.requests)
 
 
-def test_incomplete_calibration_does_not_look_hard(next_round):
-    x = next_round
+def test_incomplete_calibration_does_not_look_hard(controller_round):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     x['x']['controls']['fault'] = 'rollout'
@@ -302,8 +292,8 @@ def test_incomplete_calibration_does_not_look_hard(next_round):
     assert sum(state['counts'].values()) == 0
 
 
-def test_refined_calibration_never_enters_pool(next_round):
-    x = next_round
+def test_refined_calibration_never_enters_pool(controller_round):
+    x = controller_round
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     result = x['run']({1: 8, 2: 4})
     assert result['refinement_calls'] == 1
@@ -312,8 +302,8 @@ def test_refined_calibration_never_enters_pool(next_round):
     assert 'solver_feedback' not in x['compositions'][1]
 
 
-def test_post_review_repair_does_not_replace_first_calibration(next_round):
-    x = next_round
+def test_post_review_repair_does_not_replace_first_calibration(controller_round):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     x['run']({1: 4, 2: 4}, decisions={('post_review', 1): 'repairable'})
@@ -321,8 +311,8 @@ def test_post_review_repair_does_not_replace_first_calibration(next_round):
     assert sum(state['counts'].values()) == 0
 
 
-def test_pre_calibration_quality_repair_can_enter_pool(next_round):
-    x = next_round
+def test_pre_calibration_quality_repair_can_enter_pool(controller_round):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     x['config']['solver_feedback'] = dict(enabled=True, tokenizer_path='/teacher')
     x['run']({2: 4}, decisions={('pre_review', 1): 'repairable'})
@@ -332,8 +322,8 @@ def test_pre_calibration_quality_repair_can_enter_pool(next_round):
 
 
 @pytest.mark.parametrize('fault', ['profile', 'summary', 'statement'])
-def test_native_feedback_rejects_mismatched_evidence(next_round, tmp_path, fault):
-    x = next_round
+def test_native_feedback_rejects_mismatched_evidence(controller_round, tmp_path, fault):
+    x = controller_round
     x['config']['refinement']['enabled'] = False
     result = x['run']({1: 4})
     selected = result['selected'][0]
@@ -407,7 +397,7 @@ def test_real_issue_request_binds_feedback_and_appended_instruction(round_setup,
     from taskpilot.generation import data_pipeline
     from taskpilot.generation.config import generation_from_run
     from taskpilot.generation.admission import TeacherAdmission
-    from test_next_v2_config import issue_pipeline
+    from round_inputs import issue_pipeline
     x = round_setup
     c = deepcopy(x['config'])
     c['data_pipeline'] = issue_pipeline(tmp_path)

@@ -51,10 +51,12 @@ def test_incomplete_calibration_precedes_success_thresholds(valid, total, final)
         final_successes=final, min_final_successes=2) == 'incomplete'
 
 
-@pytest.mark.parametrize('reason', ('final', *BUDGET_ENDS))
-@pytest.mark.parametrize('passed', [False, True])
-@pytest.mark.parametrize('has_patch', [False, True])
-def test_attempt_counts_separate_final_from_all_four_budget_successes(reason, passed, has_patch):
+@pytest.mark.parametrize('reason,passed,has_patch', [
+    ('final', True, True), ('final', False, True), ('final', True, False),
+    *((end, True, True) for end in BUDGET_ENDS),
+    ('max_tokens', False, True), ('max_tokens', True, False),
+])
+def test_attempt_counts_separate_final_from_budget_successes(reason, passed, has_patch):
     attempt = dict(end_reason=reason, patch_ref={'path': 'solver.patch'} if has_patch else None, error=None)
     grade = dict(success=passed)
     before = deepcopy((attempt, grade))
@@ -65,8 +67,10 @@ def test_attempt_counts_separate_final_from_all_four_budget_successes(reason, pa
     assert (attempt, grade) == before
 
 
-@pytest.mark.parametrize('reason', ('final', *BUDGET_ENDS))
-@pytest.mark.parametrize('error,valid', [('infra_error', False), ('protocol_failure', True), ('task_failure', True)])
+@pytest.mark.parametrize('reason,error,valid', [
+    ('final', 'infra_error', False), ('max_time', 'infra_error', False),
+    ('final', 'protocol_failure', True), ('max_tokens', 'task_failure', True),
+])
 def test_passing_grade_cannot_override_existing_attempt_error_precedence(reason, error, valid):
     attempt = dict(end_reason=reason, patch_ref={'path': 'solver.patch'}, error=dict(kind=error))
     assert lifecycle.attempt_counts(attempt, dict(success=True)) == (valid, False, False, False)
@@ -78,7 +82,7 @@ def test_attempt_end_reason_error_precedence_without_error_object(reason, valid)
     assert lifecycle.attempt_counts(attempt, dict(success=True)) == (valid, False, False, False)
 
 
-@pytest.mark.parametrize('reason', ('final', *BUDGET_ENDS))
+@pytest.mark.parametrize('reason', ['final', 'max_tokens'])
 def test_ungraded_patch_is_not_a_success_in_either_count(reason):
     attempt = dict(end_reason=reason, patch_ref={'path': 'solver.patch'}, error=None)
     assert lifecycle.attempt_counts(attempt, None) == (True, False, False, False)

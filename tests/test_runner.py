@@ -1,5 +1,6 @@
 """CLI-to-round integration with real local files and substituted backends."""
 import asyncio
+import io
 import importlib.util
 import json
 import os
@@ -10,6 +11,9 @@ import sys
 import pytest
 
 from taskpilot import runner
+from taskpilot.contracts import ContractError
+from taskpilot.generation import round as rounds
+from round_fixtures import controller_round
 from taskpilot.contracts.dataset import check_calibration_summary, load_calibration_context
 from taskpilot.generation.environments import encoded
 from round_inputs import cli_args
@@ -286,3 +290,39 @@ def test_new_round_exit_paths_drain_and_preserve_results(round_setup,monkeypatch
     if fault=='calibration_cancel':
         assert summary['results'][0]['state']=='incomplete'
     if fault!='runtime_close':assert x['runtime_instances'][0].closes==1
+
+
+@pytest.mark.parametrize('capabilities', [{'ok': True}, {'artifact_submission_protocols': [2]}])
+def test_missing_capability_fails_before_started_marker_or_runtime(controller_round, capabilities):
+    x = controller_round
+    x['transport'].capabilities = capabilities
+    with pytest.raises(ContractError):
+        x['run']({1: 4})
+    assert not (x['x']['output']/'started.json').exists()
+    assert not x['x']['runtime_instances'] and not x['compositions']
+
+
+def test_async_capability_checked_before_runtime_and_first_teacher(controller_round):
+    x = controller_round;probes = []
+    async def capabilities(endpoint):
+        assert not x['x']['runtime_instances'] and not x['compositions']
+        probes.append(endpoint)
+        return dict(ok=True, artifact_submission_protocols=[2], generation_workflows={'issue_first': 1})
+    x['transport'].capabilities = capabilities
+    assert x['run']({1: 4})['target_met'] and len(probes) == 1
+
+
+@pytest.mark.parametrize('protocols,accepted', [([2], True), ([1, 2], True), ([True], False), ([1], False), (None, False)])
+def test_runtime_preflight_checks_actual_workflow_payload(monkeypatch, protocols, accepted):
+    opened = []
+    class Opener:
+        def open(self, request, timeout):
+            opened.append((request.full_url, timeout))
+            return io.BytesIO(json.dumps(dict(ok=True, artifact_submission_protocols=protocols,
+                generation_workflows={'issue_first': 1})).encode())
+    monkeypatch.setattr(rounds.urllib.request, 'build_opener', lambda *args: Opener())
+    if accepted:asyncio.run(rounds.ensure_submission_capability('http://fixture.invalid/v1/'))
+    else:
+        with pytest.raises(ContractError, match='matching Hermes'):
+            asyncio.run(rounds.ensure_submission_capability('http://fixture.invalid/v1/'))
+    assert opened == [('http://fixture.invalid/v1/taskpilot/capabilities', 10)]

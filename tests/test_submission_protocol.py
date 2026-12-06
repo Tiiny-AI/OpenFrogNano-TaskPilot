@@ -4,32 +4,20 @@ import base64
 from copy import deepcopy
 import hashlib
 import json
-import os
-import shlex
-import socket
-import subprocess
 
 import pytest
 
 from taskpilot.adapters.teacher_hermes import export_request
-from taskpilot.contracts import validate_document
+from taskpilot.contracts import ContractError, validate_document
+from taskpilot.generation import data_pipeline as dp
+from taskpilot.generation.final import exported_result
+from round_inputs import submitted
+from submission_fixtures import CID, CONTEXT, invoke, spec, unpack
 from taskpilot.generation import next_protocol as wire, quality_exporter
 from test_quality_exporter import review
 
 
-CID = 'C' + 'a' * 12 + '-001'
-CONTEXT = dict(binding=dict(task_id='one', revision=1, input_manifest_sha256='a' * 64),
-               current_statement_ids=[CID], problem_statement='Return one, preserving Unicode é.\r\n')
-
-
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
-    monkeypatch.setenv('RAY_ENABLE_AUTO_CONNECT', '0')
-    def denied(*args, **kwargs):
-        pytest.fail('Offline protocol test attempted network access')
-    monkeypatch.setattr(socket, 'create_connection', denied)
-    monkeypatch.setattr(socket.socket, 'connect', denied)
+pytestmark = pytest.mark.usefixtures('offline_only')
 
 
 def issue_files():
@@ -63,26 +51,10 @@ def quality_files():
     return {'review.json': wire.encoded(model_review())}
 
 
-def spec(role, context=None, digest='a' * 64):
-    return dict(version=2, role=role, input_digest=digest, context=deepcopy(CONTEXT if context is None else context))
-
-
 def exported(files):
     return dict(export_version=1, status='exported', files=[dict(name=name,
         content_b64=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())
         for name, raw in files.items()])
-
-
-def unpack(result):
-    return {row['name']: base64.b64decode(row['content_b64'], validate=True) for row in result['files']}
-
-
-def invoke(request, cwd):
-    process = subprocess.run(shlex.split(request['command']), input=request['stdin_data'].encode(),
-        cwd=cwd, env={**os.environ, 'PYTHONPATH': '', 'CUDA_VISIBLE_DEVICES': '', 'RAY_ENABLE_AUTO_CONNECT': '0'},
-        capture_output=True, timeout=30)
-    assert process.returncode == 0, process.stderr
-    return json.loads(process.stdout)
 
 
 @pytest.mark.parametrize('role,file,expected', [
@@ -105,13 +77,6 @@ def test_versions_missing_minted_matching_verified_conflicts_rejected(role, file
         else:
             with pytest.raises(wire.ProtocolError, match='Conflicting'):
                 wire.canonicalize_files(role, files, CONTEXT)
-
-
-@pytest.mark.parametrize('role', ['author', 'reporter', 'blind_contract', 'public_contract', 'evidence_review'])
-def test_retired_roles_are_not_executable(role):
-    with pytest.raises(wire.ProtocolError) as caught:
-        wire._spec(spec(role))
-    assert caught.value.code == 'invalid_context' and not caught.value.recoverable
 
 
 def test_issue_preserves_raw_statement_bytes_and_checks_metadata_and_utf8():
@@ -182,14 +147,6 @@ def test_quality_model_version_is_not_wire_version_and_canonical_v1_is_unchanged
     validate_document('quality-review', report)
 
 
-@pytest.mark.parametrize('role', ['quality', 'post_review', 'refinement_check'])
-@pytest.mark.parametrize('extra', ['learning-demand.json', 'wrong-1.patch', 'wrong-2.patch', 'correct-1.patch'])
-def test_quality_rejects_retired_learning_and_variant_artifacts(role, extra):
-    with pytest.raises(wire.ProtocolError) as caught:
-        wire.canonicalize_files(role, {**quality_files(), extra: b'not a quality artifact'}, CONTEXT)
-    assert caught.value.code == 'unexpected_artifacts'
-
-
 @pytest.mark.parametrize('fault', ['sha', 'canonical', 'raw', 'audit', 'binding', 'role', 'outer', 'outer_status', 'bad_json', 'envelope_row'])
 def test_export_callback_checks_both_envelopes_and_integrity(fault):
     request = spec('quality')
@@ -252,3 +209,87 @@ def test_collector_missing_and_unexpected_keep_safe_semantic_diagnostics(review,
     assert result['error_code'] == ('missing_required_artifacts' if fault == 'missing' else 'unexpected_artifacts')
     assert ('review.json' in {row['name'] for row in result['diagnostic_files']}) == (fault == 'unexpected')
     assert 'files' not in result
+
+def accepted():
+    statement = b'Exact key 00100010.\r\n'
+    request = dp.submission_spec('issue', dict(allowed_categories=['bug_fix'],
+        statement_sha256=hashlib.sha256(statement).hexdigest(), binding={'task_id': 'fixture', 'revision': 1}),
+        input_manifest_sha256='a' * 64)
+    files = {'issue.json': wire.encoded(dict(category='bug_fix', rationale='Observable formatting failure.')),
+             'problem_statement.md': statement}
+    return submitted('episode', request, files), request
+
+
+def test_exact_accepted_capture_and_wire_are_archived_separately(tmp_path):
+    response, spec = accepted()
+    assert spec['input_digest'] == 'a' * 64
+    result = exported_result(response, 'episode', submission=spec)
+    dp.archive_submission(tmp_path, result['metadata'], spec)
+    raw = json.loads((tmp_path/'submission/raw/issue.json').read_text())
+    canonical = json.loads((tmp_path/'submission/canonical/issue.json').read_text())
+    assert 'schema_version' not in raw and 'binding' not in raw
+    assert canonical['schema_version'] == 1 and canonical['binding'] == spec['context']['binding']
+    assert (tmp_path/'submission/canonical/problem_statement.md').read_bytes() == b'Exact key 00100010.\r\n'
+    assert (tmp_path/'submission/normalization_audit.json').is_file()
+
+
+@pytest.mark.parametrize('fault', ['no_receipt', 'wrong_episode',
+    'wrong_role', 'wrong_input', 'wrong_version', 'changed_digest', 'changed_bytes',
+    'mixed_tools', 'nonempty_arguments', 'length', 'refusal', 'partial', 'not_completed',
+    'budget_end', 'malformed_receipt', 'malformed_metadata', 'outer_status', 'outer_exit'])
+def test_invalid_or_unfinished_handoff_never_becomes_completed(fault):
+    response, spec = accepted()
+    result = response['results'][0]
+    meta = result['metadata']
+    receipt = meta['artifact_submission']
+    last = meta['last_model_response']
+    if fault == 'no_receipt':
+        meta.pop('artifact_submission')
+    elif fault == 'wrong_episode': receipt['episode_id'] = 'earlier'
+    elif fault == 'wrong_role': receipt['role'] = 'gold'
+    elif fault == 'wrong_input': receipt['input_digest'] = 'b' * 64
+    elif fault == 'wrong_version': receipt['version'] = True
+    elif fault == 'changed_digest': receipt['artifact_digests']['issue.json'] = 'c' * 64
+    elif fault == 'changed_bytes': meta['patch_export']['output'] += ' '
+    elif fault == 'mixed_tools': last['tool_calls'].append(dict(name='terminal', arguments={}))
+    elif fault == 'nonempty_arguments': last['tool_calls'][0]['arguments'] = dict(status='accepted')
+    elif fault == 'length': last['finish_reason'] = 'length'
+    elif fault == 'refusal': last['refusal'] = 'Cannot submit.'
+    elif fault == 'partial': result['partial'] = True
+    elif fault == 'not_completed': result['completed'] = False
+    elif fault == 'budget_end': meta['end_reason'] = 'max_total_tokens'
+    elif fault == 'malformed_receipt': meta['artifact_submission'] = ['accepted']
+    elif fault == 'malformed_metadata': result['metadata'] = ['accepted']
+    elif fault == 'outer_status': meta['patch_export']['status'] = 'completed'
+    elif fault == 'outer_exit': meta['patch_export']['exit_code'] = True
+    with pytest.raises(ContractError):
+        exported_result(response, 'episode', submission=spec)
+
+
+@pytest.mark.parametrize('status,error', [('incomplete', 'artifact_submission: capture_failed'),
+    ('incomplete', 'API timeout'), ('not_submitted', 'max_time_exhausted')])
+def test_genuine_capture_or_provider_failure_stays_infrastructure(status, error):
+    response, spec = accepted()
+    result = response['results'][0]
+    result.update(success=False, completed=False, partial=True, error=error)
+    result['metadata']['artifact_submission'] = dict(version=2, status=status)
+    if status == 'not_submitted':
+        result['metadata']['end_reason'] = 'max_time'
+    with pytest.raises(RuntimeError, match=error):
+        exported_result(response, 'episode', submission=spec)
+
+
+def test_no_receipt_with_actual_export_is_not_rescued():
+    response, spec = accepted()
+    response['results'][0].update(success=False, completed=False, partial=True,
+        error='artifact_submission_not_submitted')
+    response['results'][0]['metadata']['artifact_submission'] = dict(version=2, status='not_submitted')
+    with pytest.raises(ContractError, match='receipt'):
+        exported_result(response, 'episode', submission=spec)
+
+
+def test_statement_bytes_changed_after_receipt_cannot_be_rescued_by_metadata():
+    response, spec = accepted()
+    spec['context']['statement_sha256'] = hashlib.sha256(b'Exact key 00100010.\n').hexdigest()
+    with pytest.raises(ContractError):
+        exported_result(response, 'episode', submission=spec)

@@ -121,7 +121,7 @@ def test_all_schemas_accept_real_fixtures_and_reject_unknown_fields(example, evi
     samples['proposer-context'] = context_for(evidence)
     samples['analysis-config'] = read(config_for(tmp_path, evidence))
     samples['molt-validation-selection'] = native[2]
-    from test_next_v2_config import issue_pipeline
+    from round_inputs import issue_pipeline
     samples['data-pipeline-config'] = issue_pipeline(tmp_path)
     assert set(samples) == set(SHAPES)
     for kind, sample in samples.items():

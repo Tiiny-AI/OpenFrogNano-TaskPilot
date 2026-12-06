@@ -9,7 +9,9 @@ import pytest
 
 from taskpilot.adapters.teacher_hermes import export_request
 from taskpilot.generation import exporter, next_protocol as wire
-from test_next_protocol import invoke, offline, spec, unpack
+from submission_fixtures import invoke, spec, unpack
+
+pytestmark = pytest.mark.usefixtures('offline_only')
 
 
 STATEMENT = '  Expose value two.\r\nPreserve Unicode é and 观测.\n'
