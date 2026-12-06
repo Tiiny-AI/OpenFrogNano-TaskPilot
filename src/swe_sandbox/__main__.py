@@ -26,6 +26,12 @@ def main():
     compiler.add_argument('--eval-target')
     compiler.add_argument('--train-target')
     compiler.add_argument('--out', required=True)
+    from . import prepare_training_images, prepare_verified_images
+    for name, module in [('prepare-training-images', prepare_training_images),
+                         ('prepare-verified-images', prepare_verified_images)]:
+        command = sub.add_parser(name, description=module.__doc__)
+        module.add_arguments(command)
+        command.set_defaults(image_producer=module.run, image_parser=command)
     single = sub.add_parser("prepare-one")
     single.add_argument("--cache-root")
     single.add_argument("--invocation")
@@ -45,6 +51,8 @@ def main():
     launcher.add_argument('--start-immediately', action='store_true')
     launcher.add_argument("rl_command", nargs=argparse.REMAINDER)
     a = p.parse_args()
+    if hasattr(a, "image_producer"):
+        return a.image_producer(a, a.image_parser)
     if a.command == 'compile':
         from .inputs import compile_inputs, write_inputs
         config, evidence = compile_inputs(a.recipes, concurrency=a.concurrency,

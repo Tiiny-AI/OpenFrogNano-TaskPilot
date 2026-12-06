@@ -99,6 +99,17 @@ Common workflow commands:
 
 ---
 
+## Prepare RL images
+
+The training and Verified image producers run on their respective Docker hosts. Inspect the plan with `--dry-run`, then run the same command without that option to build and verify the images and publish the catalog.
+
+```bash
+python -m swe_sandbox prepare-training-images --data train.jsonl --catalog train-catalog.json --dry-run
+python -m swe_sandbox prepare-verified-images --data eval.jsonl --recipes qualified-recipes.json --catalog eval-catalog.json --dry-run
+```
+
+Install the `grader` extra for Docker scoring. The grading service additionally consumes a pinned SWE harness and its source manifest.
+
 ## Running Tests
 
 ```bash

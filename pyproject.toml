@@ -13,6 +13,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
+grader = ["docker>=7,<8"]
 planner = ["transformers>=4.45,<6"]
 feedback = ["transformers>=4.45,<6"]
 test = ["pytest>=8,<9", "jsonschema>=4.26,<5"]
@@ -29,3 +30,6 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.setuptools.package-data]
+swe_grader = ["resource_shapes.json"]
