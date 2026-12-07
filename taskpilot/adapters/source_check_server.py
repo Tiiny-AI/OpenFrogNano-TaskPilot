@@ -2,7 +2,6 @@
 
 import json
 import shlex
-import subprocess
 import time
 import uuid
 from contextlib import nullcontext
@@ -29,9 +28,9 @@ def check(body):
     if invalid:
         return dict(result, status='rejected', code='source_p2p_unsupported_ids', unsupported_ids=invalid)
     # Load Docker and terminal configuration only for execution.
-    from tools.terminal_tool import _create_environment, _get_env_config
+    from sandbox.session import create_environment, environment_config
     from swe_grader.preparation import JOURNAL, journal_command
-    settings = _get_env_config()
+    settings = environment_config()
     if settings['env_type'] != 'docker':
         raise ValueError('Source checks require the generator Docker backend')
     init = ('set -e\ncd -- ' + shlex.quote(environment['cwd']) + '\ngit reset --hard ' +
@@ -43,12 +42,11 @@ def check(body):
         container_persistent=False, docker_persist_across_processes=False, docker_mount_cwd_to_workspace=False,
         preserve_image_home=True, docker_init_command=init)
     identity = 'source-check-' + uuid.uuid4().hex
-    env, cid = None, None
+    env = None
     started = time.monotonic()
     try:
-        env = _create_environment('docker', environment['image_ref'], environment['cwd'], execution['timeout_s'],
+        env = create_environment('docker', environment['image_ref'], environment['cwd'], execution['timeout_s'],
                                   container_config=container_config, task_id=identity)
-        cid = env._container_id
         remaining = execution['timeout_s'] - (time.monotonic() - started)
         if remaining <= 0:
             raise TimeoutError('Source-check deadline passed during environment preparation')
@@ -66,13 +64,7 @@ def check(body):
     finally:
         if env is not None:
             try:
-                env.cleanup(force_remove=True)
-                if not env.wait_for_cleanup(timeout=None):
-                    raise RuntimeError('Source-check container cleanup is pending')
-                verified = subprocess.run([env._docker_exe, 'ps', '-aq', '--filter', 'id=' + cid],
-                                          capture_output=True, text=True, timeout=15)
-                if verified.returncode or verified.stdout.strip():
-                    raise RuntimeError('Source-check container removal could not be confirmed')
+                env.remove_and_verify()
             except Exception as exc:
                 result.update(status='incomplete', code='source_check_cleanup_error', error=str(exc))
         result['elapsed_seconds'] = time.monotonic() - started
@@ -80,7 +72,7 @@ def check(body):
 
 
 def install(hermes, images=None):
-    handler = getattr(hermes, '_TrajectoryRequestHandler', None)
+    handler = getattr(hermes, 'request_handler', None)
     if handler is None:  # Offline generator fixtures have no HTTP server.
         return
     original = handler.do_POST

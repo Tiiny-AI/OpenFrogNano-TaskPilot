@@ -85,12 +85,12 @@ def test_dedicated_hermes_clears_rl_settings_and_rejects_prepared_requests(monke
         def do_POST(self):
             pass
     called = []
-    server = NS(_TrajectoryRequestHandler=Handler, _run_rollouts=lambda body: called.append(body))
+    server = NS(request_handler=Handler, run_rollouts=lambda body: called.append(body))
     install(server)
     assert not any(k.startswith('SWE_SANDBOX_') for k in os.environ)
     for field in ('prepared_environment', 'docker_episode_init_command'):
         with pytest.raises(ImageError, match='original images'):
-            server._run_rollouts(dict(tasks=[{field: 'not-allowed'}]))
+            server.run_rollouts(dict(tasks=[{field: 'not-allowed'}]))
     assert not called
 
 

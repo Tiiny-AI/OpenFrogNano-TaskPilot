@@ -215,7 +215,7 @@ def install(hermes, store=None):
     from taskpilot.sandbox import clear_rl_sandbox_environment
     clear_rl_sandbox_environment()
     store = store or TaskImages()
-    handler = getattr(hermes, '_TrajectoryRequestHandler', None)
+    handler = getattr(hermes, 'request_handler', None)
     if handler is None:
         return store
     original = handler.do_POST
@@ -237,7 +237,7 @@ def install(hermes, store=None):
         except (ValueError, ImageError, subprocess.TimeoutExpired) as exc:
             return self._send_json(409, dict(error=f'{type(exc).__name__}: {exc}'))
     handler.do_POST = post
-    rollout = hermes._run_rollouts
+    rollout = hermes.run_rollouts
     def run_rollouts(body):
         if any(isinstance(t, dict) and ('prepared_environment' in t or 'docker_episode_init_command' in t)
                for t in body.get('tasks', body.get('prompts', []))):
@@ -246,7 +246,7 @@ def install(hermes, store=None):
                 if isinstance(task, dict) and task.get('docker_image')]
         with store.using(refs):
             return rollout(body)
-    hermes._run_rollouts = run_rollouts
+    hermes.run_rollouts = run_rollouts
     return store
 
 

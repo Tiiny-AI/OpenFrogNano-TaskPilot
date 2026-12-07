@@ -82,6 +82,8 @@ effort = "medium"
 summary = "auto"
 ```
 
+The generator and solver hosts use OpenFrogNano-Hermes 0.2.0 or later (the optional `hermes` extra) with `trajectory_server.service`. The solver selects its strict XML policy through `service.run_solver`; the generator registers the artifact validator with the native runner.
+
 If the teacher requires authentication, set `credential_env` under `[generation]` to the name of the environment variable holding the key on the Hermes host.
 
 ## CLI Overview

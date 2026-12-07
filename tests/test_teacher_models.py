@@ -97,12 +97,12 @@ def test_generator_leaves_teacher_history_for_hermes_to_manage():
     seen=[]
     api=NS(max_retries=0, chat=NS(completions=NS(
         create=lambda **kw: seen.append(kw) or None)))
-    server=NS(_build_config=lambda p:dict(runner='openai_tool_call',reward_mode='none',
+    server=NS(build_config=lambda p:dict(runner='openai_tool_call',reward_mode='none',
               request_timeout=1200,max_tokens=128),
-              _openai_client=lambda c:api,_run_patch_export=lambda *a,**kw:None)
-    generator_server.install(server)
-    config=server._build_config(dict(max_time_seconds=60,max_context_tokens=4096))
-    client=server._openai_client(config)
+              open_client=lambda c:api,export_patch=lambda *a,**kw:None)
+    generator_server.install(NS(service=server))
+    config=server.build_config(dict(max_time_seconds=60,max_context_tokens=4096))
+    client=server.open_client(config)
     messages=[dict(role='system',content='system'),dict(role='user',content='u'*1000)]
     for index in range(5):
         messages.extend([
@@ -132,11 +132,11 @@ def test_responses_request_bound_and_no_retries(monkeypatch):
     monkeypatch.setattr(generator_server.time,'monotonic',lambda:clock[0])
     api=NS(max_retries=2, chat=NS(completions=NS(create=lambda **kw:calls.append(kw))),
            responses=NS(create=lambda **kw:calls.append(kw)))
-    server=NS(_build_config=lambda p:dict(runner='openai_tool_call',reward_mode='none',request_timeout=1200),
-              _openai_client=lambda c:api,_run_patch_export=lambda *a,**kw:None)
-    generator_server.install(server)
-    config=server._build_config(dict(max_time_seconds=60))
-    client=server._openai_client(config)
+    server=NS(build_config=lambda p:dict(runner='openai_tool_call',reward_mode='none',request_timeout=1200),
+              open_client=lambda c:api,export_patch=lambda *a,**kw:None)
+    generator_server.install(NS(service=server))
+    config=server.build_config(dict(max_time_seconds=60))
+    client=server.open_client(config)
     clock[0]=140
     client.responses.create(model='gpt-6.1-sol',timeout=600)
     client.chat.completions.create(model='legacy',timeout=5)

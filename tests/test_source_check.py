@@ -138,7 +138,7 @@ def test_generator_route_uses_auth_and_does_not_invoke_model(monkeypatch):
         def _read_payload(self): return dict(source='check')
         def _send_json(self, status, response): events.append((status,response))
     monkeypatch.setattr(source_check_server,'check',lambda body: dict(status='passed'))
-    source_check_server.install(NS(_TrajectoryRequestHandler=Handler))
+    source_check_server.install(NS(request_handler=Handler))
     h = Handler(); h.do_POST()
     assert events == [(200,dict(status='passed'))]
     events.clear(); h._authorized = lambda: False; h.do_POST()
@@ -172,34 +172,25 @@ def test_backend_holds_container_until_cleanup_and_transfers_probe_on_stdin(monk
     body = dict(check_version=1, key=signature(env, inv, execution), environment=env, inventory=inv, execution=execution)
     events = []
     class Docker:
-        _container_id = 'fixture-id'
-        _docker_exe = 'fixture-docker'
         def execute(self, command, **kwargs):
             assert len(command) < 200 and inv['tests'][0] in kwargs['stdin_data']
             events.append('probe')
             return dict(returncode=0,output=json.dumps(passed_response(body)))
-        def cleanup(self, **kwargs):
-            assert kwargs['force_remove']; events.append('cleanup')
-        def wait_for_cleanup(self, **kwargs):
-            assert kwargs['timeout'] is None
-            events.append('wait'); return cleanup_ok
+        def remove_and_verify(self):
+            events.append('verify_removal')
+            if not cleanup_ok:
+                raise RuntimeError('Docker cleanup is pending')
     def create(kind, image, cwd, timeout, **kwargs):
         assert kind == 'docker' and image == env['image_ref']
         config = kwargs['container_config']
         assert config['container_cpu'] == 2 and config['preserve_image_home']
         assert not config['docker_persist_across_processes']
         events.append('create'); return Docker()
-    monkeypatch.setitem(sys.modules, 'tools.terminal_tool', NS(
-        _create_environment=create, _get_env_config=lambda: dict(env_type='docker')))
-    actual_run = subprocess.run
-    def run(args, **kwargs):
-        if args[0] == 'fixture-docker':
-            events.append('verify_removal'); return NS(returncode=0,stdout='')
-        return actual_run(args, **kwargs)
-    monkeypatch.setattr(source_check_server.subprocess,'run',run)
+    monkeypatch.setitem(sys.modules, 'sandbox.session', NS(
+        create_environment=create, environment_config=lambda: dict(env_type='docker')))
     report = source_check_server.check(body)
     assert report['status'] == ('passed' if cleanup_ok else 'incomplete')
-    assert events[:4] == ['create','probe','cleanup','wait']
+    assert events == ['create','probe','verify_removal']
 
 
 # Import the established fixtures; only source admission is replaced here.

@@ -22,7 +22,7 @@ def service():
         entered.set()
         assert proceed.wait(5)
         return {'success': True}
-    hermes = SimpleNamespace(_run_rollouts=rollout)
+    hermes = SimpleNamespace(run_rollouts=rollout)
     class Handler(BaseHTTPRequestHandler):
         def _authorized(self):return True
         def _read_payload(self):return json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -32,10 +32,10 @@ def service():
             try:self.wfile.write(raw)
             except (BrokenPipeError,ConnectionResetError):pass
         def do_POST(self):
-            try:self._send_json(200,hermes._run_rollouts(self._read_payload()))
+            try:self._send_json(200,hermes.run_rollouts(self._read_payload()))
             finally:finished.set()
         def log_message(self,*args):pass
-    hermes._TrajectoryRequestHandler=Handler
+    hermes.request_handler=Handler
     install(hermes,store)
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     server.daemon_threads=True
@@ -87,7 +87,7 @@ def test_http_delete_failure_is_nonfatal_and_preserves_image(service):
 
 
 def test_legacy_backend_release_409_does_not_escape_client_or_retry(service,monkeypatch,caplog):
-    x=service;handler=x.hermes._TrajectoryRequestHandler;original=handler.do_POST;calls=[]
+    x=service;handler=x.hermes.request_handler;original=handler.do_POST;calls=[]
     def legacy(self):
         if self.headers.get('X-Request-ID')=='legacy-release':
             calls.append(self._read_payload())

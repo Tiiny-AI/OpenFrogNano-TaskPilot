@@ -5,12 +5,14 @@ request by the remaining episode time; tools retain their explicit timeouts.
 """
 
 import argparse
+from pathlib import Path
 import signal
 import sys
 import time
 
 
-def install(hermes):
+def install(server):
+    service = server.service
     from taskpilot.generation import next_protocol
 
     def validate_submission(export, spec):
@@ -22,24 +24,24 @@ def install(hermes):
             error=error if isinstance(error, dict) else dict(
                 code=verdict.get('error_code', 'invalid_model_output'), message=str(error)))
 
-    hermes._artifact_submission_validator = validate_submission
-    handler = getattr(hermes, '_TrajectoryRequestHandler', None)
+    service.submission_validator = validate_submission
+    handler = getattr(service, 'request_handler', None)
     if handler is not None:
         original_get = handler.do_GET
         def get(request):
             if request.path.split('?', 1)[0] == '/taskpilot/capabilities':
-                ready = (2 in getattr(hermes, 'ARTIFACT_SUBMISSION_PROTOCOLS', ())
-                    and hermes._artifact_submission_validator is validate_submission)
+                ready = (2 in getattr(service, 'submission_protocols', ())
+                    and service.submission_validator is validate_submission)
                 request._send_json(200, dict(ok=ready, artifact_submission_protocols=[2] if ready else [],
                     generation_workflows={'issue_first': 1} if ready else {}))
                 return
             return original_get(request)
         handler.do_GET = get
-    original_config, original_client = hermes._build_config, hermes._openai_client
-    original_export = hermes._run_patch_export
+    original_config, original_client = service.build_config, service.open_client
+    original_export = service.export_patch
 
     def export(*args, **kwargs):
-        from tools.process_registry import process_registry
+        from sandbox.processes import process_registry
         if process_registry.has_active_processes(args[1]):
             import json
             return dict(passed=True, status="passed", exit_code=0, output=json.dumps(dict(
@@ -48,7 +50,7 @@ def install(hermes):
         return original_export(*args, **kwargs)
 
     def build(payload):
-        if payload.get('artifact_submission') is not None and 2 not in getattr(hermes, 'ARTIFACT_SUBMISSION_PROTOCOLS', ()):
+        if payload.get('artifact_submission') is not None and 2 not in getattr(service, 'submission_protocols', ()):
             raise ValueError('issue_first requires matching Hermes artifact submission support')
         config = original_config(payload)
         seconds = payload.get("max_time_seconds")
@@ -81,17 +83,17 @@ def install(hermes):
             bound(api.responses)
         return api
 
-    hermes._build_config, hermes._openai_client = build, client
-    hermes._run_patch_export = export
+    service.build_config, service.open_client = build, client
+    service.export_patch = export
     from taskpilot.adapters.task_images import install as install_images
-    store = install_images(hermes)
+    store = install_images(service)
     from taskpilot.adapters.source_check_server import install as install_source_checks
-    install_source_checks(hermes, images=store)
+    install_source_checks(service, images=store)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hermes-path", required=True)
+    parser.add_argument("--hermes-path", type=Path, help="Hermes checkout override for a source deployment")
     parser.add_argument("--weave-harness-path")
     parser.add_argument("--weave-project")
     parser.add_argument("--host", required=True)
@@ -99,7 +101,10 @@ def main():
     args = parser.parse_args()
     if bool(args.weave_project) != bool(args.weave_harness_path):
         parser.error("Weave tracing requires both --weave-project and --weave-harness-path")
-    sys.path.insert(0, args.hermes_path)
+    if args.hermes_path is not None:
+        if not (args.hermes_path / "trajectory_server.py").is_file():
+            parser.error("--hermes-path must contain trajectory_server.py")
+        sys.path.insert(0, str(args.hermes_path.resolve()))
     import trajectory_server
     install(trajectory_server)
     client = None

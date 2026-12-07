@@ -208,19 +208,19 @@ def test_generator_server_disables_retry_and_rejects_active_background(monkeypat
         requests.append(kwargs)
         return "completion"
     client = NS(max_retries=2, chat=NS(completions=NS(create=create)))
-    hermes = NS(_build_config=lambda body: dict(runner="openai_tool_call", reward_mode="none", request_timeout=180),
-                _openai_client=lambda config: client,
-                _run_patch_export=lambda *args, **kwargs: exports.append(args) or {"passed": True})
+    hermes = NS(build_config=lambda body: dict(runner="openai_tool_call", reward_mode="none", request_timeout=180),
+                open_client=lambda config: client,
+                export_patch=lambda *args, **kwargs: exports.append(args) or {"passed": True})
     registry = NS(has_active_processes=lambda identity: identity == "active")
-    monkeypatch.setitem(sys.modules, "tools.process_registry", NS(process_registry=registry))
-    install(hermes)
-    config = hermes._build_config({"max_time_seconds": 60})
-    api = hermes._openai_client(config)
+    monkeypatch.setitem(sys.modules, "sandbox.processes", NS(process_registry=registry))
+    install(NS(service=hermes))
+    config = hermes.build_config({"max_time_seconds": 60})
+    api = hermes.open_client(config)
     assert api.max_retries == 0 and api.chat.completions.create(model="default") == "completion"
     assert 0 < requests[0]["timeout"] <= 60
-    rejected = hermes._run_patch_export({}, "active", 30)
+    rejected = hermes.export_patch({}, "active", 30)
     assert json.loads(rejected["output"])["status"] == "invalid_candidate" and not exports
-    assert hermes._run_patch_export({}, "complete", 30)["passed"] and len(exports) == 1
+    assert hermes.export_patch({}, "complete", 30)["passed"] and len(exports) == 1
 
 
 def test_time_only_generation_config_and_payload(author, tmp_path):
@@ -249,11 +249,11 @@ def test_generator_deadline_counts_elapsed_tool_time(monkeypatch):
     clock, requests = [100.0], []
     monkeypatch.setattr(generator_server.time, "monotonic", lambda: clock[0])
     client = NS(max_retries=2, chat=NS(completions=NS(create=lambda **kw: requests.append(kw))))
-    hermes = NS(_build_config=lambda body: dict(runner="openai_tool_call", reward_mode="none", request_timeout=600),
-                _openai_client=lambda cfg: client, _run_patch_export=lambda *args, **kwargs: None)
-    generator_server.install(hermes)
-    config = hermes._build_config(dict(max_time_seconds=60))
-    api = hermes._openai_client(config)
+    hermes = NS(build_config=lambda body: dict(runner="openai_tool_call", reward_mode="none", request_timeout=600),
+                open_client=lambda cfg: client, export_patch=lambda *args, **kwargs: None)
+    generator_server.install(NS(service=hermes))
+    config = hermes.build_config(dict(max_time_seconds=60))
+    api = hermes.open_client(config)
     assert api._trajectory_deadline == 160
     clock[0] = 145  # Wall time between requests, including tools, consumes the budget.
     api.chat.completions.create(model="default")

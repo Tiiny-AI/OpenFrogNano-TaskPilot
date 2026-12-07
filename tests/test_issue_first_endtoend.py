@@ -344,16 +344,17 @@ def scenario(round_setup, monkeypatch, tmp_path):
     # The production adapter's real installation registers the stateless
     # validator and active-process wrapper. The facade omits HTTP handlers, so
     # installing it neither starts a service nor creates any image owner/store.
-    facade = SimpleNamespace(_build_config=hermes._build_config, _openai_client=fake_client,
-        _run_patch_export=hermes._run_patch_export, ARTIFACT_SUBMISSION_PROTOCOLS=hermes.ARTIFACT_SUBMISSION_PROTOCOLS)
-    install(facade)
-    for name in ('_build_config', '_openai_client', '_run_patch_export', '_artifact_submission_validator'):
-        monkeypatch.setattr(hermes, name, getattr(facade, name))
+    service = hermes.service
+    facade = SimpleNamespace(build_config=service.build_config, open_client=fake_client,
+        export_patch=service.export_patch, submission_protocols=service.submission_protocols)
+    install(SimpleNamespace(service=facade))
+    for name in ('build_config', 'open_client', 'export_patch', 'submission_validator'):
+        monkeypatch.setattr(service, name, getattr(facade, name))
     monkeypatch.setattr(hermes, 'get_tool_definitions', lambda **kwargs: [dict(type='function', function=dict(
         name='terminal', description='Write fixture artifacts', parameters=dict(type='object', properties=dict(command=dict(type='string')))))])
     monkeypatch.setattr(hermes, '_register_task_environment', lambda *args: None)
     monkeypatch.setattr(hermes, '_cleanup_task_environment', lambda *args: None)
-    import tools.terminal_tool as terminal
+    from sandbox import session as terminal
     monkeypatch.setattr(terminal, 'get_active_env', lambda task_id: state.envs[task_id])
     def execute(name, arguments, **kwargs):
         assert name == 'terminal' and arguments == dict(command='write-artifacts')
